@@ -1,4 +1,4 @@
-"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
+﻿"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
 
 Mimics the parts of Home Assistant's template environment the package uses. It is a
 simulation, not Home Assistant: it proves syntax and logic, not integration behaviour.
@@ -347,16 +347,16 @@ check("restore triggers wait 20 s", sorted(t["for"] for t in rsa["triggers"]), [
 check("restore automation gated on master switch and flag", sorted(c["entity_id"] for c in rsa["conditions"]),
       ["input_boolean.fresco_automation_enabled", "input_boolean.fresco_backlight_overridden"])
 art_m = {c["conditions"][0]["state"]: c for c in a["script"]["fresco_start_art"]["sequence"][0]["choose"]}
-for m_ in ("ambient_adb", "ambient_back"):
+for m_ in ("Screensaver",):
     check(f"{m_} applies the backlight", any(x.get("action") == "script.fresco_apply_brightness" for x in art_m[m_]["sequence"]), True)
-rep = next(x["repeat"] for x in art_m["ambient_back"]["sequence"] if "repeat" in x)
+rep = next(x["repeat"] for x in art_m["Screensaver"]["sequence"] if "repeat" in x)
 for act, idx, want in (("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", 1, "True"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 1, "False"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 2, "False"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 3, "True")):
     check(f"ambient_back stops? {act.split('/')[-1]} press {idx}", render(rep["until"], {ADBE: RESP(act)}, at(12, 0), repeat={"index": idx}), want)
 check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0], "input keyevent 4")
-home_only = next(x["value_template"] for x in art_m["ambient_back"]["sequence"] if x.get("condition") == "template" and "launcherx" in x.get("value_template", ""))
+home_only = next(x["value_template"] for x in art_m["Screensaver"]["sequence"] if x.get("condition") == "template" and "launcherx" in x.get("value_template", ""))
 for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "True"),
                   ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "False"),
                   ("com.mk.tv.gallery/.ui.ImagePlayActivity", "False"),
@@ -366,7 +366,7 @@ for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "T
 print("\n3l. Start art: TV screen classification and stop rule")
 now = at(12, 0)
 sa =a["script"]["fresco_start_art"]
-gal = next(c for c in sa["sequence"][0]["choose"] if "gallery_native" in yaml.safe_dump(c["conditions"]))
+gal = next(c for c in sa["sequence"][0]["choose"] if "Gallery app" in yaml.safe_dump(c["conditions"]))
 rep = next(x for x in gal["sequence"] if "repeat" in x)["repeat"]
 screen_t = next(x for x in rep["sequence"] if "variables" in x)["variables"]["screen"]
 until_t = rep["until"]

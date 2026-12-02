@@ -1,4 +1,4 @@
-# Fresco art-TV automation
+﻿# Fresco art-TV automation
 
 Home Assistant turns the onn Fresco on when the ecobee sees motion, starts art, sets brightness by time of day, and turns it off after the room has been empty. See [CHANGES.md](CHANGES.md) for how this differs from the first plan.
 
@@ -89,4 +89,4 @@ Motion reaches HA in roughly 1-5 s, but the Fresco (2 GB RAM) then needs time to
 
 Item 4 is answered, differently: Android's brightness setting is not the control that matters on this TV. The TV's own picture backlight is (the same setting as the Gallery slider, which only writes it when a slideshow starts), and the YAML sets it with a helper program that runs on the TV (`scripts/pq_helper/`; `BACKLIGHT-NOTES.md` has the measurements and the story). The helper is embedded in the package and installs itself on the TV, so there is nothing to push by hand. `Test-FrescoBrightness.ps1` tests the Android setting, so it isn't useful for the automation.
 
-Item 5 is answered: Gallery is `com.mk.tv.gallery`. Its slideshow activity isn't exported, so `gallery_native` (the default) launches the app, waits, and presses Enter twice (dashboard, then Play). Tested by hand over adb, not yet from HA. Once 6 is known, update `input_text.fresco_art_app_ids`. `input_select.fresco_art_method` also offers the screensaver: `ambient_back` presses BACK on the home screen, one press at a time, until the screensaver is in front (verified from HA 2026-12-02; the backlight schedule applies to it too). `ambient_adb` does not work on this TV (its launch activity doesn't exist, and `cmd dreams` needs root).
+Item 5 is answered: Gallery is `com.mk.tv.gallery`. Its slideshow activity isn't exported, so "Gallery app" (the default) launches the app, waits, and presses Enter twice (dashboard, then Play). Tested by hand over adb, not yet from HA. Once 6 is known, update `input_text.fresco_art_app_ids`. `input_select.fresco_art_method` (dashboard: "Fresco art app") picks Gallery app or Screensaver. Screensaver presses BACK on the home screen, one press at a time, until the screensaver is in front (verified from HA 2026-12-02; the backlight schedule applies to it too). The old `ambient_adb` option was removed: its launch activity doesn't exist here and `cmd dreams` needs root. Its default (`gallery_native`) is now called "Gallery app".

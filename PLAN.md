@@ -1,4 +1,4 @@
-# Fresco art TV: project plan and status
+﻿# Fresco art TV: project plan and status
 
 Last updated: 2026-12-02 (picture-backlight helper, screensaver mode, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
@@ -21,7 +21,7 @@ Home Assistant (HA) is the only hub.
 | ADB port 5555 after a TV reboot | **Survives.** The TV re-opens 5555 at boot (`service.adb.tcp.port=5555`), and HA reconnected on its own about 90 s after the reboot. |
 | Start art from HA | **Verified.** It asks the TV which screen is in front and takes one step at a time. Art page: 1 Enter. Dashboard: 2 Enters. Home screen: launch. Another app: left alone for resume, replaced for motion-on. |
 | Backlight from HA | **Verified (2026-12-02).** Sets the TV's picture backlight with a helper program on the TV: no key presses, nothing on screen, under Gallery and the screensaver. Only acts while art is in front. The normal backlight (default 70) is put back 20 s after art ends. The value survives a TV reboot. |
-| Screensaver mode | **Verified from HA.** `ambient_back` presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the scheduled level. `ambient_adb` does not work on this TV. Resume and the off timer have not been tried with the screensaver (see Phase 3). |
+| Screensaver mode | **Verified from HA.** The "Screensaver" choice presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the scheduled level. The old ambient_adb option was removed (it can't work on this TV). Pick Gallery app or Screensaver in "Fresco art app" on the dashboard. Resume and the off timer have not been tried with the screensaver (see Phase 3). |
 | Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
 | Resume after power-on | **Verified.** It acts when the TV comes back to the home screen or into Gallery (the remote's power button often lands on Gallery's art page, which then needs one Enter). |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
@@ -110,7 +110,7 @@ Home Assistant (HA) is the only hub.
 - HA only. The ecobee comes in over HomeKit Device for fast local motion.
 - Art comes from the native Gallery app. Google Ambient Mode is a fallback method.
 - **Backlight uses the Gallery app's slider, not Android brightness.** The slider overrides the system setting while the slideshow runs. Slider 0 = 20% output and 100 = full output.
-- The schedule has 6 blocks: fixed time, or sunrise / sunset ± offset. Each block has three sky tiers: clear, overcast and rain.
+- The schedule has 6 blocks: fixed time, or sunrise / sunset Â± offset. Each block has three sky tiers: clear, overcast and rain.
 - Overcast and rain levels default lower than clear.
 - Stay-on is set per block and counted from when the sensor stops reporting motion. The ecobee adds about 4 min before it reports clear.
 - **Wake and sleep:** wake with Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.

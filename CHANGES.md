@@ -34,3 +34,5 @@ Rows are in the order the changes were made. **Later rows supersede earlier ones
 Not changed (as specified, apart from the rows above): brightness table 255/170/90, 07:00-23:00 window, 15-minute off timer, brightness only via ADB.
 
 Still unproven (by design, test on the real TV): ADB brightness moving the backlight, native Gallery package name, the media player's real states and `app_id` values, wake after several hours off.
+
+| 19 | Launch method was an input_select with ids gallery_native / ambient_adb / ambient_back | The selector is named "Fresco art app" with two options, "Gallery app" (default) and "Screensaver"; ambient_adb is removed | The user wanted a plain choice of which app shows the art. Reload input helpers (or restart) after deploying: a stored old value falls back to the first option, Gallery app |

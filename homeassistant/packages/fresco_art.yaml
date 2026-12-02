@@ -1,4 +1,4 @@
-# Fresco art-TV automation: Home Assistant package (logic)
+﻿# Fresco art-TV automation: Home Assistant package (logic)
 #
 # Two package files work together:
 #   fresco_art.yaml         this file: sky detection, scripts, automations (hand-written)
@@ -56,11 +56,12 @@ input_datetime:
 
 input_select:
   fresco_art_method:
-    name: Fresco art launch method
+    name: Fresco art app
+    icon: mdi:image-frame
+    # Which app shows the art. No initial:, so the choice survives restarts; the first option is the default.
     options:
-      - gallery_native   # default: onn Gallery app -> Art Gallery -> Play (verified by hand over adb)
-      - ambient_adb      # NOT WORKING on this TV: com.android.systemui.Somnambulator doesn't exist
-      - ambient_back     # screensaver: BACK x2 from the home screen (verified 2026-12-02)
+      - Gallery app    # onn Gallery -> Art Gallery -> Play (verified)
+      - Screensaver    # Google TV ambient mode, started with BACK from the home screen (verified 2026-12-02)
   fresco_sky_mode:
     name: Fresco sky detection
     icon: mdi:weather-partly-rainy
@@ -310,23 +311,7 @@ script:
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
-                state: ambient_adb
-            sequence:
-              - action: androidtv.adb_command
-                target:
-                  entity_id: media_player.android_tv_192_168_0_133
-                data:
-                  # Does not exist on the onn Fresco ("Activity class ... does not exist",
-                  # 2026-12-02), and `cmd dreams start-dreaming` needs root. Use ambient_back.
-                  command: am start -n com.android.systemui/.Somnambulator
-              # The screensaver is in front within a moment; the backlight call checks.
-              - delay:
-                  seconds: 5
-              - action: script.fresco_apply_brightness
-          - conditions:
-              - condition: state
-                entity_id: input_select.fresco_art_method
-                state: ambient_back
+                state: Screensaver
             # Google TV starts its ambient mode (the screensaver) when BACK is pressed
             # twice on the home screen (verified 2026-12-02). Anywhere else BACK would
             # leave an app or end the screensaver, so it is only sent from the home screen.
@@ -338,6 +323,25 @@ script:
                   entity_id: media_player.android_tv_192_168_0_133
                 data:
                   command: dumpsys activity activities | grep -m1 topResumedActivity
+              # A power-on can land in Gallery (its art page). The screensaver starts from
+              # the home screen, so go there first (HOME, key 3), then ask again.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ 'com.mk.tv.gallery' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+                then:
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: media_player.android_tv_192_168_0_133
+                    data:
+                      command: input keyevent 3
+                  - delay:
+                      seconds: 3
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: media_player.android_tv_192_168_0_133
+                    data:
+                      command: dumpsys activity activities | grep -m1 topResumedActivity
               - condition: template
                 value_template: >-
                   {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
@@ -370,7 +374,7 @@ script:
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
-                state: gallery_native
+                state: Gallery app
             # The slideshow activity is not exported, so it can't be started directly.
             # HA can't tell Gallery's screens apart (same app_id), but the TV can, so
             # each round asks the TV which screen is in front and takes one step:
@@ -629,7 +633,10 @@ automation:
           entity_id: input_datetime.fresco_tv_last_shutdown
         data:
           timestamp: "{{ now().timestamp() }}"
-      - action: "input_boolean.turn_{{ 'on' if trigger.from_state.attributes.get('app_id') == 'com.mk.tv.gallery' else 'off' }}"
+      # Art was showing: Gallery by its app_id, or the screensaver, which is known by the
+      # "backlight overridden" flag (art in front; it clears 20 s after art ends) because the
+      # app_id the Remote entity reports for the screensaver is not known.
+      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in ['com.mk.tv.gallery', 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on'))) else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
 
