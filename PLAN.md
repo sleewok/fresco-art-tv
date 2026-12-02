@@ -54,7 +54,7 @@ Home Assistant (HA) is the only hub.
 ### Phase 0: deploy the reviewed package. **Done.**
 
 ### Phase 1: TV integrations. **Done**, except:
-- [ ] **Reserve 192.168.0.133 for the TV in the router** (Cudy). This is the router's own web UI; HA can't do it. Without the reservation, a DHCP change would break ADB and the Remote integration.
+- [x] **Reserved 192.168.0.133 for the TV in the router** (Cudy), done by the user 2026-12-02. Without it, a DHCP change would break ADB and the Remote integration.
 
 ### Phase 2: live tests. **Done**, with these findings and fixes (CHANGES.md row 16):
 - **`app_id` values:** `com.mk.tv.gallery` (Gallery), `com.google.android.apps.tv.launcherx` (home screen), the app's own package for others (for example `com.disney.disneyplus`).
@@ -128,7 +128,6 @@ Home Assistant (HA) is the only hub.
 - **The Gallery key sequence assumes the menu order** Playback Modes, Frame, Backlight. A Gallery update could change it. The slideshow check limits the damage to the slideshow's own menu.
 - **Weather data is not local.** Expect hour-to-hour misses until the light sensor arrives.
 - **Sun-relative blocks can reorder with large offsets.** With the defaults at this latitude they stay in order.
-- **No DHCP reservation yet** (Phase 1 item).
 
 ## Maintenance
 - Change the number of blocks or their defaults: edit the table in `scripts/New-FrescoBlocks.ps1`, then run it. This regenerates `fresco_art_blocks.yaml` and the dashboard YAML. The live dashboard at `/fresco-art` has to be updated by hand: paste the regenerated YAML.
