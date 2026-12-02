@@ -9,6 +9,8 @@ cards:
       - entity: input_boolean.fresco_resume_enabled
         name: Resume Gallery when TV turns on
       - entity: input_select.fresco_art_method
+      - entity: input_number.fresco_normal_backlight
+        name: Normal backlight (outside art)
       - type: section
         label: Sky
       - entity: input_select.fresco_sky_mode

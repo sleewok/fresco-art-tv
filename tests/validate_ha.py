@@ -280,23 +280,88 @@ def find_cond(conds, needle):
     raise KeyError(needle)
 
 
-print("\n3f. Backlight command (lock, on-TV slideshow gate, read-then-difference)")
-seq = a["script"]["fresco_apply_brightness"]["sequence"]
-cmd_src = next(x for x in seq if x.get("action") == "androidtv.adb_command")["data"]["command"]
-check("script mode is queued", a["script"]["fresco_apply_brightness"]["mode"], "queued")
-check("script ends with a delay (serialises runs)", "delay" in seq[-1], True)
+print("\n3f. Backlight scripts (helper on the TV, art gate, restore)")
+import base64, hashlib, importlib.util, io, re, zipfile, zlib
+sp = a["script"]["fresco_set_picture_backlight"]
+check("set script mode is queued", sp["mode"], "queued")
+check("set script ends with a delay (serialises runs)", "delay" in sp["sequence"][-1], True)
+helper_act = next(x for x in sp["sequence"] if x.get("action") == "androidtv.adb_command" and "app_process" in x["data"]["command"])
+cmd_src = helper_act["data"]["command"]
 for lvl, want_t in ((35, 35), (0, 0), (100, 100), (150, 100), (-5, 0)):
-    out = render(cmd_src, {"sensor.fresco_backlight_level": State(str(lvl))}, at(12, 0))
-    check(f"level {lvl}: target T={want_t}, double-fork background",
-          (f"T={want_t};" in out, out.endswith("&); sleep 1"), out.startswith("(nohup sh -c '")), (True, True, True))
-menu = out.index("input keyevent 82")
-check("lock taken before the menu opens", out.index("mkdir $L") < menu, True)
-check("slideshow gate before the menu opens", out.index("topResumedActivity=.*ImagePlayActivity") < menu, True)
-check("current value read, and no-op exit, before the menu opens", out.index('C=$(cur); [ "$C" = "$T" ] && exit 0') < menu, True)
-check("value read from Gallery's own log line", 'grep -o "setBackLight:[0-9]*"' in out, True)
-check("full reset only when the value is unknown", out.count("press 21 100"), 1)
-check("full reset sits in the unknown-value branch", 'if [ -z "$C" ]; then press 21 100; press 22 $T; exit 0; fi' in out, True)
-check("only the two outer single quotes (sh -c body has none)", out.count("'"), 2)
+    out = render(cmd_src, {}, at(12, 0), level=lvl)
+    check(f"level {lvl}: helper called with {want_t}", out.endswith(f"app_process /system/bin fresco.Pq {want_t}"), True)
+check("level missing -> 70", render(cmd_src, {}, at(12, 0)).endswith("fresco.Pq 70"), True)
+check("only the two quotes around the embedded jar", out.count("'"), 2)
+check("helper file recreated only if missing", "[ -s $J ] ||" in out, True)
+check("no key presses anywhere in the backlight command", "keyevent" in out, False)
+# The jar embedded in the YAML must be exactly what scripts/pq_helper builds.
+spec = importlib.util.spec_from_file_location("pqb", ROOT / "scripts" / "pq_helper" / "build_pq_dex.py")
+pqb = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pqb)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+    zf.writestr(zipfile.ZipInfo("classes.dex", (2026, 1, 1, 0, 0, 0)), pqb.build())
+check("embedded jar equals the pq_helper build", base64.b64decode(re.search(r"echo '([A-Za-z0-9+/=]+)'", out).group(1)) == buf.getvalue(), True)
+dex = zipfile.ZipFile(io.BytesIO(buf.getvalue())).read("classes.dex")
+check("dex checksum and signature are consistent",
+      (zlib.adler32(dex[12:]) & 0xffffffff == int.from_bytes(dex[8:12], "little"), hashlib.sha1(dex[32:]).digest() == dex[12:32]), (True, True))
+check("art gate is a top-level condition (not inside an if block)", any(x.get("if") for x in sp["sequence"]), False)
+gate_cond = next(x for x in sp["sequence"] if x.get("condition") == "template" and "DreamActivity" in x["value_template"])["value_template"]
+ADBE = "media_player.android_tv_192_168_0_133"
+RESP = lambda act: State("idle", {"adb_response": f"    topResumedActivity=ActivityRecord{{e3 u0 {act} t1}}"})
+for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
+                  ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "True"),
+                  ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", "False"),
+                  ("com.google.android.apps.tv.launcherx/.home.HomeActivity", "False"),
+                  ("com.netflix.ninja/.MainActivity", "False")):
+    check(f"art gate for {act.split('/')[-1]} (require_art)", render(gate_cond, {ADBE: RESP(act)}, at(12, 0), require_art=True), want)
+check("no art needed -> always passes", render(gate_cond, {ADBE: RESP("com.netflix.ninja/.MainActivity")}, at(12, 0), require_art=False), "True")
+check("require_art missing -> passes", render(gate_cond, {ADBE: RESP("com.netflix.ninja/.MainActivity")}, at(12, 0)), "True")
+mark_act = next(x for x in sp["sequence"] if str(x.get("action", "")).startswith("input_boolean.turn_"))["action"]
+check("mark true -> flag on", render(mark_act, {}, at(12, 0), mark=True), "input_boolean.turn_on")
+check("mark false -> flag off", render(mark_act, {}, at(12, 0), mark=False), "input_boolean.turn_off")
+ap = a["script"]["fresco_apply_brightness"]["sequence"][0]
+check("scheduled apply needs art in front and marks the flag", (ap["action"], ap["data"]["require_art"], ap["data"]["mark"]),
+      ("script.fresco_set_picture_backlight", True, True))
+for lvl in ("35", "0", "100"):
+    check(f"scheduled level {lvl} passed on", render(ap["data"]["level"], {"sensor.fresco_backlight_level": State(lvl)}, at(12, 0)), lvl)
+rs = a["script"]["fresco_restore_backlight"]["sequence"]
+last = rs[-1]
+check("restore sets the normal level, not art, unmarked", (last["data"]["require_art"], last["data"]["mark"]), (False, False))
+check("restore level from the helper", render(last["data"]["level"], {"input_number.fresco_normal_backlight": State("70.0")}, at(12, 0)), "70")
+check("restore needs the flag", any(isinstance(c, dict) and c.get("entity_id") == "input_boolean.fresco_backlight_overridden" for c in rs), True)
+check("restore waits out an art start", any(isinstance(c, dict) and c.get("entity_id") == "script.fresco_start_art" and c.get("state") == "off" for c in rs), True)
+busy = find_cond(rs, "fresco_motion_on")
+for m_cur, r_cur, want in ((0, 0, "True"), (1, 0, "False"), (0, 1, "False")):
+    s_ = {"automation.fresco_motion_on": State("on", {"current": m_cur}),
+          "automation.fresco_resume_gallery_on_power_on": State("on", {"current": r_cur})}
+    check(f"restore with motion-on running={m_cur} resume running={r_cur}", render(busy, s_, at(12, 0)), want)
+not_art = rs[-2]["value_template"]
+for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "False"),
+                  ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "False"),
+                  ("com.netflix.ninja/.MainActivity", "True"),
+                  ("com.google.android.apps.tv.launcherx/.home.HomeActivity", "True")):
+    check(f"restore when {act.split('/')[-1]} is in front", render(not_art, {ADBE: RESP(act)}, at(12, 0)), want)
+rsa = auto("Fresco - Restore Normal Backlight After Art")
+check("restore triggers wait 20 s", sorted(t["for"] for t in rsa["triggers"]), ["00:00:20", "00:00:20"])
+check("restore automation gated on master switch and flag", sorted(c["entity_id"] for c in rsa["conditions"]),
+      ["input_boolean.fresco_automation_enabled", "input_boolean.fresco_backlight_overridden"])
+art_m = {c["conditions"][0]["state"]: c for c in a["script"]["fresco_start_art"]["sequence"][0]["choose"]}
+for m_ in ("ambient_adb", "ambient_back"):
+    check(f"{m_} applies the backlight", any(x.get("action") == "script.fresco_apply_brightness" for x in art_m[m_]["sequence"]), True)
+rep = next(x["repeat"] for x in art_m["ambient_back"]["sequence"] if "repeat" in x)
+for act, idx, want in (("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", 1, "True"),
+                       ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 1, "False"),
+                       ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 2, "False"),
+                       ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 3, "True")):
+    check(f"ambient_back stops? {act.split('/')[-1]} press {idx}", render(rep["until"], {ADBE: RESP(act)}, at(12, 0), repeat={"index": idx}), want)
+check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0], "input keyevent 4")
+home_only = next(x["value_template"] for x in art_m["ambient_back"]["sequence"] if x.get("condition") == "template" and "launcherx" in x.get("value_template", ""))
+for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "True"),
+                  ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "False"),
+                  ("com.mk.tv.gallery/.ui.ImagePlayActivity", "False"),
+                  ("com.netflix.ninja/.MainActivity", "False")):
+    check(f"ambient_back sends BACK only from home: {act.split('/')[-1]}", render(home_only, {ADBE: RESP(act)}, at(12, 0)), want)
 
 print("\n3l. Start art: TV screen classification and stop rule")
 now = at(12, 0)

@@ -263,6 +263,11 @@ script:
           entity_id: input_text.fresco_art_app_ids
         data:
           value: "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_normal_backlight
+        data:
+          value: 70
       # Deliberately does NOT touch input_boolean.fresco_automation_enabled: loading
       # defaults must never switch the automation on.
       - action: input_boolean.turn_on

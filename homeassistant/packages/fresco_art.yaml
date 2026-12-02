@@ -39,6 +39,11 @@ input_boolean:
     # Internal: set when the TV shut off while Gallery was running.
     name: Fresco Gallery was running at shutdown
     icon: mdi:history
+  fresco_backlight_overridden:
+    # Internal: the TV's picture backlight was set to an art level and has not been put
+    # back to the normal level yet (see fresco_restore_backlight).
+    name: Fresco backlight is at an art level
+    icon: mdi:brightness-6
 
 input_datetime:
   # Internal: when the TV last went from on to off/unavailable (set by automation 4).
@@ -54,8 +59,8 @@ input_select:
     name: Fresco art launch method
     options:
       - gallery_native   # default: onn Gallery app -> Art Gallery -> Play (verified by hand over adb)
-      - ambient_adb      # am start Somnambulator (Google Ambient Mode, needs ADB)
-      - ambient_back     # BACK x2 from the home screen (no ADB needed)
+      - ambient_adb      # NOT WORKING on this TV: com.android.systemui.Somnambulator doesn't exist
+      - ambient_back     # screensaver: BACK x2 from the home screen (verified 2026-12-02)
   fresco_sky_mode:
     name: Fresco sky detection
     icon: mdi:weather-partly-rainy
@@ -67,6 +72,16 @@ input_select:
       - Always rain
 
 input_number:
+  fresco_normal_backlight:
+    name: Fresco normal backlight (outside art)
+    # The TV's picture backlight for everything that is not art. The art schedule changes
+    # the same setting, so this is put back when art ends. No `initial:`; the defaults
+    # script sets 70, and edits survive restarts.
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
   fresco_overcast_threshold:
     name: Fresco overcast cloud cover threshold
     min: 10
@@ -159,60 +174,122 @@ template:
           {{ states('input_number.fresco_block' ~ n ~ '_stay_on') | int(15) if n > 0 else 15 }}
 
 script:
-  # Drives the Gallery slideshow's own Backlight slider with key presses (it has no
-  # other external interface; see BACKLIGHT-NOTES.md). Menu opens a row carousel that
-  # remembers its last row, so the sequence goes to the top row first (Up x4), then
-  # down to Backlight (Down x2).
-  #
-  # Only the difference is pressed. Gallery logs every slider value it applies
-  # ("SystemMethod ... setBackLight:N", also when a slideshow starts), so the TV reads
-  # the current value from its log first:
-  #   - already at the target: nothing is pressed and the menu never appears;
-  #   - known: Right or Left x |target - current|, then the log is read again and
-  #     any remaining difference is corrected once;
-  #   - unknown (log rolled over): the old full reset, Left x100 then Right x target.
-  #
-  # It runs in the background ON THE TV. HA's ADB integration kills a plain
-  # `nohup ... &` child when its session closes, and cuts foreground commands off at
-  # about 10 s (both measured on 2026-12-01), so the sequence is launched with a double
-  # fork, `( nohup ... & ); sleep 1`, which survives the session. Because of that:
-  #   - a lock directory on the TV makes runs wait for each other (a lock older than
-  #     2 minutes is from a killed run and is cleared), and
-  #   - after the keys, the log is read once more and any remaining difference is
-  #     pressed while the menu is still open (no 100-key reset that could land after
-  #     the menu has closed and flip through artworks instead),
-  #   - the keys are only sent once the TV itself reports the slideshow activity in
-  #     front (waits up to 15 s), so they can never land in Gallery's menus or in
-  #     another app. Lock and gate were tested on the TV with echo in place of keys.
-  # mode: queued plus the closing delay keeps HA from starting runs back to back.
-  fresco_apply_brightness:
-    alias: Fresco - apply scheduled backlight
+  # ---------------------------------------------------------------------------
+  # Backlight. The TV's PICTURE backlight (Settings > Picture > Backlight, 0-100) is set
+  # by a tiny helper program that runs on the TV (scripts/pq_helper/, 1.4 KB, embedded
+  # below so HA can install it on the TV by itself). It makes the same two binder calls
+  # as the Settings app, so there are no key presses and nothing appears on screen.
+  # Verified on the TV 2026-12-02:
+  #   - the panel follows (log: PQControl applyBacklightSetting input=N);
+  #   - it works under Gallery's slideshow (Gallery writes its own slider value only
+  #     when a slideshow starts or its slider moves, so the last writer wins) and under
+  #     the Google screensaver;
+  #   - the value survives a TV reboot, so it is also what the TV shows afterwards.
+  # That last point is why fresco_restore_backlight exists: outside art the TV gets
+  # its normal level back.
+  # ---------------------------------------------------------------------------
+  # level: 0-100 (clamped). require_art: only act while Gallery's slideshow or the
+  # screensaver is in front (the scheduled changes must never dim a film). mark: record
+  # that the backlight is now the art level (true) or the normal level (false).
+  fresco_set_picture_backlight:
+    alias: Fresco - set picture backlight
     mode: queued
-    max: 3
+    max: 5
+    fields:
+      level:
+        description: Backlight, 0-100
+        default: 70
+        selector:
+          number:
+            min: 0
+            max: 100
+      require_art:
+        description: Only act while art is in front
+        default: false
+        selector:
+          boolean:
+      mark:
+        description: Record the backlight as the art level (true) or the normal level (false)
+        default: true
+        selector:
+          boolean:
     sequence:
       - condition: template
         value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      # Asked of the TV itself, not taken from app_id. The condition is at the top level
+      # on purpose: inside an `if` block a failed condition would only end that block.
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+      - condition: template
+        value_template: >-
+          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+          {{ not (require_art | default(false) | bool) or 'ImagePlayActivity' in r or 'DreamActivity' in r }}
+      # Runs in about 2.5 s (mostly JVM start-up), inside the ADB integration's 10 s limit.
+      # If the helper file is missing (TV reset) it is recreated first from the text below.
       - action: androidtv.adb_command
         target:
           entity_id: media_player.android_tv_192_168_0_133
         data:
           command: >-
-            {% set lvl = [[states('sensor.fresco_backlight_level') | int(100), 0] | max, 100] | min %}
-            (nohup sh -c 'L=/data/local/tmp/fresco_backlight.lock;
-            [ -d $L ] && [ -n "$(find $L -maxdepth 0 -mmin +2)" ] && rmdir $L;
-            i=0; until mkdir $L 2>/dev/null; do i=$((i+1)); [ $i -ge 30 ] && exit 0; sleep 1; done;
-            trap "rmdir $L" EXIT;
-            i=0; until dumpsys activity activities | grep -q "topResumedActivity=.*ImagePlayActivity"; do i=$((i+1)); [ $i -ge 15 ] && exit 0; sleep 1; done;
-            sleep 1; T={{ lvl }};
-            cur() { logcat -d -b main -s SystemMethod:D | grep -o "setBackLight:[0-9]*" | tail -n 1 | cut -d: -f2; };
-            press() { s=""; n=$2; while [ $n -gt 0 ]; do s="$s $1"; n=$((n-1)); done; [ -n "$s" ] && input keyevent $s; };
-            C=$(cur); [ "$C" = "$T" ] && exit 0;
-            step() { if [ $T -gt $1 ]; then press 22 $((T-$1)); else press 21 $(($1-T)); fi; };
-            input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20; sleep 0.5;
-            if [ -z "$C" ]; then press 21 100; press 22 $T; exit 0; fi;
-            step $C; sleep 1; C=$(cur); [ -n "$C" ] && [ "$C" != "$T" ] && step $C' >/dev/null 2>&1 </dev/null &); sleep 1
+            {% set lvl = [[level | default(70) | int(70), 0] | max, 100] | min %}
+            J=/data/local/tmp/fresco_pq.jar;
+            [ -s $J ] || { echo 'UEsDBBQAAAAAAAAAIVzCJt/gBAUAAAQFAAALAAAAY2xhc3Nlcy5kZXhkZXgKMDM1AC7cHbKMV5hGin4/ypeMsSfOTPWysNN7JwQFAABwAAAAeFY0EgAAAAAAAAAAcAQAAB4AAABwAAAADwAAAOgAAAAIAAAAJAEAAAEAAACEAQAACAAAAIwBAAABAAAAzAEAABgDAADsAQAA7AEAAO8BAADzAQAA9wEAAPsBAAARAgAALgIAADsCAABSAgAAZwIAAHsCAACPAgAAowIAAL8CAADhAgAACQMAACwDAAAvAwAAMwMAADcDAABMAwAAWQMAAGMDAABxAwAAfQMAAIMDAACIAwAAkgMAAJsDAACpAwAAAAAAAAQAAAAFAAAABgAAAAcAAAAIAAAACQAAAAoAAAALAAAADAAAAA0AAAAOAAAADwAAABAAAAATAAAAAAAAAAAAAAAAAAAAAQAAAAAAAADUAwAAAgAAAAAAAADcAwAAAwAAAAEAAADkAwAAAwAAAAkAAADsAwAAAwAAAAwAAAD0AwAAEQAAAA0AAAD8AwAAEgAAAA0AAAAEBAAACAAEABkAAAACAAMAFwAAAAMABwAYAAAABAAGABsAAAAFAAIAGgAAAAkAAAAWAAAACQABABwAAAALAAUAFAAAAAwABAAVAAAAAwAAAAEAAAAGAAAAAAAAAP////8AAAAAaAQAAAAAAAABSQACSUkAAklMAAJMTAAUTGFuZHJvaWQvb3MvSUJpbmRlcjsAG0xhbmRyb2lkL29zL1NlcnZpY2VNYW5hZ2VyOwALTGZyZXNjby9QcTsAFUxqYXZhL2lvL1ByaW50U3RyZWFtOwATTGphdmEvbGFuZy9JbnRlZ2VyOwASTGphdmEvbGFuZy9PYmplY3Q7ABJMamF2YS9sYW5nL1N0cmluZzsAEkxqYXZhL2xhbmcvU3lzdGVtOwAaTHZlbmRvci9ydGsvdHYvSUFpZGxSdGtQUTsAIEx2ZW5kb3IvcnRrL3R2L0lBaWRsUnRrUFFDbGllbnQ7ACZMdmVuZG9yL3J0ay90di9JQWlkbFJ0a1R2U2VydmljZSRTdHViOwAhTHZlbmRvci9ydGsvdHYvSUFpZGxSdGtUdlNlcnZpY2U7AAFWAAJWSQACVkwAE1tMamF2YS9sYW5nL1N0cmluZzsAC2FzSW50ZXJmYWNlAAhjcmVhdGVQUQAMZ2V0QmFja2xpZ2h0AApnZXRTZXJ2aWNlAARtYWluAANvdXQACHBhcnNlSW50AAdwcmludGxuAAxzZXRCYWNrbGlnaHQAJ3ZlbmRvci5ydGsudHYuSUFpZGxSdGtUdlNlcnZpY2UvZGVmYXVsdAAAAAEAAAAAAAAAAQAAAAcAAAABAAAABwAAAAEAAAAKAAAAAQAAAAEAAAABAAAAAAAAAAEAAAAOAAAABQABAAIAAAAAAAAAJgAAABoAHQBxEAAAAAAMAHEQBgAAAAwAEgFyIAcAEAAMARICRgIEAnEQAwACAAoCOgIGAHIgBQAhAAoCchAEAAEACgJiAwAAbiACACMADgAAAAEAAQmMCAwAAAAAAAAAAQAAAAAAAAABAAAAHgAAAHAAAAACAAAADwAAAOgAAAADAAAACAAAACQBAAAEAAAAAQAAAIQBAAAFAAAACAAAAIwBAAAGAAAAAQAAAMwBAAACIAAAHgAAAOwBAAABEAAABwAAANQDAAABIAAAAQAAAAwEAAAAIAAAAQAAAGgEAAAAEAAAAQAAAHAEAABQSwECFAAUAAAAAAAAACFcwibf4AQFAAAEBQAACwAAAAAAAAAAAAAAgAEAAAAAY2xhc3Nlcy5kZXhQSwUGAAAAAAEAAQA5AAAALQUAAAAA' | base64 -d > $J; chmod 444 $J; };
+            CLASSPATH=$J:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq {{ lvl }}
+      - action: "input_boolean.turn_{{ 'on' if mark | default(true) | bool else 'off' }}"
+        target:
+          entity_id: input_boolean.fresco_backlight_overridden
+      # Keeps queued runs from landing back to back.
       - delay:
-          seconds: 10
+          seconds: 3
+
+  # The scheduled level, only while art is in front.
+  fresco_apply_brightness:
+    alias: Fresco - apply scheduled backlight
+    mode: queued
+    max: 3
+    sequence:
+      - action: script.fresco_set_picture_backlight
+        data:
+          level: "{{ states('sensor.fresco_backlight_level') | int(100) }}"
+          require_art: true
+          mark: true
+
+  # Back to the normal level once art is no longer in front. Skipped while art is
+  # starting, so waking at night never flashes the normal level before the art level.
+  fresco_restore_backlight:
+    alias: Fresco - restore normal backlight
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: state
+        entity_id: input_boolean.fresco_backlight_overridden
+        state: "on"
+      - condition: state
+        entity_id: script.fresco_start_art
+        state: "off"
+      - condition: template
+        value_template: >-
+          {{ state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
+             and state_attr('automation.fresco_resume_gallery_on_power_on', 'current') | int(0) == 0 }}
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] and states('media_player.family_room') == 'on' }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+      - condition: template
+        value_template: >-
+          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+          {{ 'ImagePlayActivity' not in r and 'DreamActivity' not in r }}
+      - action: script.fresco_set_picture_backlight
+        data:
+          level: "{{ states('input_number.fresco_normal_backlight') | int(70) }}"
+          require_art: false
+          mark: false
 
   # Start art on a TV that is already on, then set the scheduled backlight.
   #   takeover: true  = may replace another app (motion-on: the TV was just woken,
@@ -239,19 +316,57 @@ script:
                 target:
                   entity_id: media_player.android_tv_192_168_0_133
                 data:
+                  # Does not exist on the onn Fresco ("Activity class ... does not exist",
+                  # 2026-12-02), and `cmd dreams start-dreaming` needs root. Use ambient_back.
                   command: am start -n com.android.systemui/.Somnambulator
+              # The screensaver is in front within a moment; the backlight call checks.
+              - delay:
+                  seconds: 5
+              - action: script.fresco_apply_brightness
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
                 state: ambient_back
+            # Google TV starts its ambient mode (the screensaver) when BACK is pressed
+            # twice on the home screen (verified 2026-12-02). Anywhere else BACK would
+            # leave an app or end the screensaver, so it is only sent from the home screen.
             sequence:
-              - action: remote.send_command
+              - condition: template
+                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+              - action: androidtv.adb_command
                 target:
-                  entity_id: remote.family_room
+                  entity_id: media_player.android_tv_192_168_0_133
                 data:
-                  command: BACK
-                  num_repeats: 2
-                  delay_secs: 0.4
+                  command: dumpsys activity activities | grep -m1 topResumedActivity
+              - condition: template
+                value_template: >-
+                  {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                  {{ 'launcherx' in r or 'tvlauncher' in r }}
+              # One BACK at a time, checking the TV after each. With the home screen
+              # already at the top, the first BACK starts the screensaver and a second
+              # one straight after would end it again (seen 2026-12-02); with it scrolled
+              # down, the first BACK only scrolls up. Sent over ADB because the same
+              # key through the Android TV Remote entity did not start it.
+              - repeat:
+                  sequence:
+                    - action: androidtv.adb_command
+                      target:
+                        entity_id: media_player.android_tv_192_168_0_133
+                      data:
+                        command: input keyevent 4
+                    - delay:
+                        seconds: 3
+                    - action: androidtv.adb_command
+                      target:
+                        entity_id: media_player.android_tv_192_168_0_133
+                      data:
+                        command: dumpsys activity activities | grep -m1 topResumedActivity
+                  until: >-
+                    {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                    {{ 'DreamActivity' in r or repeat.index >= 3 }}
+              - delay:
+                  seconds: 5
+              - action: script.fresco_apply_brightness
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
@@ -320,7 +435,8 @@ script:
                            and not (takeover | default(false) | bool)) }}
               - condition: template
                 value_template: "{{ 'ImagePlayActivity' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}"
-              # Reads the slider value Gallery just re-applied and presses only the difference.
+              # Gallery has just applied its own stored slider value; the scheduled level
+              # replaces it (the last writer wins, and Gallery doesn't write again).
               - action: script.fresco_apply_brightness
 
 automation:
@@ -441,7 +557,7 @@ automation:
   # -------------------------------------------------------------------------
   - id: fresco_brightness_schedule
     alias: "Fresco - Apply Scheduled Backlight"
-    # restart + the delay = debounce: several changes in a row send one key sequence.
+    # restart + the delay = debounce: several changes in a row send one backlight call.
     mode: restart
     triggers:
       - trigger: state
@@ -457,8 +573,36 @@ automation:
     actions:
       - delay:
           seconds: 10
-      # The script only sends keys once the TV reports the slideshow in front.
+      # The script only acts while Gallery's slideshow or the screensaver is in front.
       - action: script.fresco_apply_brightness
+
+  # -------------------------------------------------------------------------
+  # 3b. Art is no longer in front: put the normal picture backlight back. The art
+  #     schedule changes the TV's own picture backlight, which persists, so without this
+  #     a film watched after a dimmed art evening would stay dim. The script checks the
+  #     TV itself (not app_id) and skips while art is starting.
+  # -------------------------------------------------------------------------
+  - id: fresco_restore_backlight
+    alias: "Fresco - Restore Normal Backlight After Art"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: media_player.family_room
+        attribute: app_id
+        for: "00:00:20"
+      - trigger: state
+        entity_id: media_player.family_room
+        to: "on"
+        for: "00:00:20"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.fresco_automation_enabled
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.fresco_backlight_overridden
+        state: "on"
+    actions:
+      - action: script.fresco_restore_backlight
 
   # -------------------------------------------------------------------------
   # 4. Remember whether Gallery was running when the TV shut off

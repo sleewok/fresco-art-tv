@@ -1,6 +1,6 @@
 # Fresco art TV: project plan and status
 
-Last updated: 2026-12-02 (smarter start-art and backlight added, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
+Last updated: 2026-12-02 (picture-backlight helper, screensaver mode, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
 The onn Fresco 65" art TV in the family room (model R10G, Android 14) should:
@@ -20,7 +20,8 @@ Home Assistant (HA) is the only hub.
 | Integrations | **Android TV Remote** (`media_player.family_room`, `remote.family_room`) and **ADB** (`media_player.android_tv_192_168_0_133`, port 5555) are set up and working. |
 | ADB port 5555 after a TV reboot | **Survives.** The TV re-opens 5555 at boot (`service.adb.tcp.port=5555`), and HA reconnected on its own about 90 s after the reboot. |
 | Start art from HA | **Verified.** It asks the TV which screen is in front and takes one step at a time. Art page: 1 Enter. Dashboard: 2 Enters. Home screen: launch. Another app: left alone for resume, replaced for motion-on. |
-| Backlight from HA | **Verified.** It reads the current slider value from Gallery's log and presses only the difference; nothing when already at level. Queued runs are serialised. No keys are sent unless the slideshow is in front. |
+| Backlight from HA | **Verified (2026-12-02).** Sets the TV's picture backlight with a helper program on the TV: no key presses, nothing on screen, under Gallery and the screensaver. Only acts while art is in front. The normal backlight (default 70) is put back 20 s after art ends. The value survives a TV reboot. |
+| Screensaver mode | **Verified from HA.** `ambient_back` presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the scheduled level. `ambient_adb` does not work on this TV. Resume and the off timer have not been tried with the screensaver (see Phase 3). |
 | Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
 | Resume after power-on | **Verified.** It acts when the TV comes back to the home screen or into Gallery (the remote's power button often lands on Gallery's art page, which then needs one Enter). |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
@@ -71,6 +72,7 @@ Home Assistant (HA) is the only hub.
 - [x] Master switch on, with the default schedule.
 - [x] **First real off.** Seen 2026-12-02 00:07, exactly stay-on after motion cleared.
 - [x] **First real morning** (2026-12-02, about 08:06): the TV woke from overnight standby and showed art at block 1's level, going by the TV's log.
+- [ ] **Screensaver mode, if you adopt it:** check what `app_id` the Android TV Remote entity reports during the screensaver (the off timer's "art or home screen" rule relies on `com.google.android.apps.tv.dreamx` being in `input_text.fresco_art_app_ids`), and whether the TV should resume the screensaver after power-on (resume only knows Gallery).
 - [ ] **60-minute sleep timer.** Check whether the TV sleeps by itself after an hour of slideshow in an occupied room (`sleep_timeout=3600000`). If it does, set it longer or to never in the TV's settings, or ask for it to be set over ADB.
 - [ ] **Supervised check** (you, when home):
   - walk in: art;
