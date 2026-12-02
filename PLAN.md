@@ -24,7 +24,7 @@ Home Assistant (HA) is the only hub.
 | Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
 | Resume after power-on | **Verified** after a fix: off for more than 2 min, then power on, gives the slideshow with the scheduled backlight. The TV does not do this by itself: it goes to the home screen. |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
-| Off after stay-on time | **Not yet seen firing.** The room was occupied during testing, so motion was on. The logic is covered by the offline checks. |
+| Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
 | Schedule and sky tiers | **Working in HA.** Starts follow sunrise and sunset. The sky override switched the backlight target (rain 30, clear 35). |
 | Dashboard | **Added** as a new sidebar dashboard, "Fresco art TV" (`/fresco-art`). The defaults button asks for confirmation. |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
@@ -69,7 +69,7 @@ Home Assistant (HA) is the only hub.
 ### Phase 3: go live. **In progress.**
 - [x] Dashboard added.
 - [x] Master switch on, with the default schedule.
-- [ ] **Watch the first real off.** After the room has been clear for the block's stay-on time plus about 4 min of ecobee clear delay, the TV should sleep. To confirm, see Settings > Automations > "Fresco - Off After Stay-On Time" > Traces.
+- [x] **First real off.** Seen 2026-12-02 00:07, exactly stay-on after motion cleared.
 - [ ] **Watch the first real morning.** The first motion after block 1 starts (07:48 today) should wake the TV from overnight standby and show art. This also answers "wake after several hours off".
 - [ ] **60-minute sleep timer.** Check whether the TV sleeps by itself after an hour of slideshow in an occupied room (`sleep_timeout=3600000`). If it does, set it longer or to never in the TV's settings, or ask for it to be set over ADB.
 - [ ] **Supervised check** (you, when home):
