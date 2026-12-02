@@ -357,20 +357,21 @@ script:
                       target:
                         entity_id: media_player.android_tv_192_168_0_133
                       data:
-                        command: input keyevent 4
-                    - delay:
-                        seconds: 2
-                    - action: androidtv.adb_command
-                      target:
-                        entity_id: media_player.android_tv_192_168_0_133
-                      data:
-                        command: dumpsys activity activities | grep -m1 topResumedActivity
+                        # One round trip: press BACK, give the TV a moment, say what is in front.
+                        command: input keyevent 4; sleep 1.5; dumpsys activity activities | grep -m1 topResumedActivity
                   until: >-
                     {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
                     {{ 'DreamActivity' in r or repeat.index >= 3 }}
-              - delay:
-                  seconds: 1
-              - action: script.fresco_apply_brightness
+              # Only dim if the screensaver really is in front (three BACKs may not get there).
+              - condition: template
+                value_template: >-
+                  {{ 'DreamActivity' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+              # Just confirmed above, so no second check on the TV.
+              - action: script.fresco_set_picture_backlight
+                data:
+                  level: "{{ states('sensor.fresco_backlight_level') | int(100) }}"
+                  require_art: false
+                  mark: true
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
@@ -694,7 +695,7 @@ automation:
         timeout: "00:00:15"
         continue_on_timeout: true
       - delay:
-          seconds: 2
+          seconds: 1
       # Act if the TV settled on its home screen or came back into Gallery (usually its
       # art page with Play focused: start_art then needs one Enter). Never over an app
       # someone chose; a missing app_id doesn't count. start_art (takeover off) asks the

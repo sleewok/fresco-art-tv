@@ -348,14 +348,14 @@ check("restore automation gated on master switch and flag", sorted(c["entity_id"
       ["input_boolean.fresco_automation_enabled", "input_boolean.fresco_backlight_overridden"])
 art_m = {c["conditions"][0]["state"]: c for c in a["script"]["fresco_start_art"]["sequence"][0]["choose"]}
 for m_ in ("Screensaver",):
-    check(f"{m_} applies the backlight", any(x.get("action") == "script.fresco_apply_brightness" for x in art_m[m_]["sequence"]), True)
+    check(f"{m_} applies the backlight", any(x.get("action") == "script.fresco_set_picture_backlight" for x in art_m[m_]["sequence"]), True)
 rep = next(x["repeat"] for x in art_m["Screensaver"]["sequence"] if "repeat" in x)
 for act, idx, want in (("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", 1, "True"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 1, "False"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 2, "False"),
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 3, "True")):
     check(f"ambient_back stops? {act.split('/')[-1]} press {idx}", render(rep["until"], {ADBE: RESP(act)}, at(12, 0), repeat={"index": idx}), want)
-check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0], "input keyevent 4")
+check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0].split(";")[0], "input keyevent 4")
 home_only = next(x["value_template"] for x in art_m["Screensaver"]["sequence"] if x.get("condition") == "template" and "launcherx" in x.get("value_template", ""))
 for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "True"),
                   ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "False"),
