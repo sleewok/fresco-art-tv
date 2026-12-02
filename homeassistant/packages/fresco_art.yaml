@@ -11,16 +11,19 @@
 #   2. Copy both files into <config>/packages/
 #   3. Entity IDs (this file only). Filled in from the HA entity registry on 2026-12-01:
 #        binary_sensor.heat_commander_motion   ecobee thermostat motion (HomeKit Device), Family Room
-#        media_player.googletv6032             the Fresco via Google Cast (wake helper)
+#        media_player.googletv6032             the Fresco via Google Cast (used only as an on/off signal)
 #        weather.forecast_home                 Met.no weather
 #      STILL PLACEHOLDERS - these integrations are not set up in HA yet:
 #        media_player.fresco_tv                Android TV Remote media player
 #        remote.fresco_tv                      Android TV Remote remote entity
 #        media_player.fresco_tv_adb            Android Debug Bridge media player
 #   4. Developer Tools > YAML > Check Configuration, then restart (new helpers need it).
-#   5. Run script.fresco_load_default_schedule once (it also switches the automation on),
-#      then edit everything from the dashboard card in ../dashboard_fresco.yaml. Edited
-#      values persist across restarts (the helpers deliberately have no `initial:`).
+#   5. Run script.fresco_load_default_schedule once (it does NOT switch the automation
+#      on), then edit everything from the dashboard card in ../dashboard_fresco.yaml.
+#      Edited values persist across restarts (the helpers deliberately have no `initial:`).
+#
+# Safety switches: input_boolean.fresco_automation_enabled stops every automation in
+# this file that acts on the TV. See PLAN.md "Rollback" for removing the package.
 #
 # See ../../README.md for setup order and the test checklist, and ../../CHANGES.md
 # for what differs from the originally pasted plan.
@@ -66,11 +69,10 @@ input_number:
 input_text:
   fresco_art_app_ids:
     name: Fresco art app IDs (comma separated)
-    # app_id values the TV reports while art is showing. Package names come from the
-    # TV (Gallery = com.mk.tv.gallery, Ambient = ...dreamx). Which app_id HA actually
-    # shows while art plays is UNVERIFIED: check media_player.fresco_tv attributes.
+    # app_id values the TV reports while art is showing (set by the defaults script;
+    # no `initial:`, so your edits survive restarts). Which app_id the Android TV Remote
+    # entity really reports while art plays is UNVERIFIED: check it in Phase 2.
     max: 255
-    initial: "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
 
 template:
   # -------------------------------------------------------------------------
@@ -105,13 +107,21 @@ template:
         state: >
           {% set n = states('sensor.fresco_schedule_block') | int(0) %}
           {{ n > 0 and is_state('input_boolean.fresco_block' ~ n ~ '_enabled', 'on') }}
-      # "Is the TV showing art right now?", used by the off automation.
+      # Art is in the foreground. An empty list or a missing app_id never counts as art.
       - name: Fresco showing art
         unique_id: fresco_showing_art
         state: >
           {% set app = state_attr('media_player.fresco_tv', 'app_id') | default('', true) %}
-          {% set ids = states('input_text.fresco_art_app_ids').split(',') | map('trim') | list %}
-          {{ is_state('media_player.fresco_tv', 'idle') or app in ids }}
+          {% set ids = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
+          {{ app != '' and app in ids }}
+      # The off automation may turn the TV off: art, or sitting on the home screen
+      # (e.g. a failed Gallery start). Never while another app is in front.
+      - name: Fresco off eligible
+        unique_id: fresco_off_eligible
+        state: >
+          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {{ is_state('binary_sensor.fresco_showing_art', 'on')
+             or state_attr('media_player.fresco_tv', 'app_id') in home }}
   - sensor:
       - name: Fresco sky
         unique_id: fresco_sky
@@ -144,22 +154,36 @@ script:
   # other external interface; see BACKLIGHT-NOTES.md). Menu opens a row carousel that
   # remembers its last row, so the sequence goes to the top row first (Up x4), then
   # down to Backlight (Down x2), then Left x100 to reach 0, then Right x level.
-  # Takes about 4-7 s on the TV, so it runs in the background on the TV (the ADB
-  # command returns at once). The slideshow must be in the foreground.
+  #
+  # It runs in the background ON THE TV (the ADB command returns at once), so:
+  #   - a lock directory on the TV makes runs wait for each other (a lock older than
+  #     2 minutes is from a killed run and is cleared), and
+  #   - the keys are only sent once the TV itself reports the slideshow activity in
+  #     front (waits up to 15 s), so they can never land in Gallery's menus or in
+  #     another app. Lock and gate were tested on the TV with echo in place of keys.
+  # mode: queued plus the closing delay keeps HA from starting runs back to back.
   fresco_apply_brightness:
     alias: Fresco - apply scheduled backlight
-    mode: single
+    mode: queued
+    max: 3
     sequence:
       - condition: template
-        # app_id is UNVERIFIED as the attribute name/value HA exposes: check it.
-        value_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
+        value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
           entity_id: media_player.fresco_tv_adb
         data:
           command: >-
             {% set lvl = [[states('sensor.fresco_backlight_level') | int(100), 0] | max, 100] | min %}
-            nohup sh -c 'input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20; input keyevent {{ "21 " * 100 }}{% if lvl > 0 %}; input keyevent {{ "22 " * lvl }}{% endif %}' >/dev/null 2>&1 &
+            nohup sh -c 'L=/data/local/tmp/fresco_backlight.lock;
+            [ -d $L ] && [ -n "$(find $L -maxdepth 0 -mmin +2)" ] && rmdir $L;
+            i=0; until mkdir $L 2>/dev/null; do i=$((i+1)); [ $i -ge 30 ] && exit 0; sleep 1; done;
+            trap "rmdir $L" EXIT;
+            i=0; until dumpsys activity activities | grep -q "topResumedActivity=.*ImagePlayActivity"; do i=$((i+1)); [ $i -ge 15 ] && exit 0; sleep 1; done;
+            input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20;
+            input keyevent {{ "21 " * 100 }}{% if lvl > 0 %}; input keyevent {{ "22 " * lvl }}{% endif %}' >/dev/null 2>&1 &
+      - delay:
+          seconds: 10
 
   # Start art on a TV that is already on, then set the scheduled backlight.
   fresco_start_art:
@@ -169,6 +193,8 @@ script:
     sequence:
       - choose:
           # Gallery is already in the foreground: don't press Enter into it again.
+          # (If it is on Gallery's own menus rather than the slideshow, the backlight
+          # script's on-TV gate simply skips; nothing is pressed.)
           - conditions: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
             sequence:
               - action: script.fresco_apply_brightness
@@ -201,14 +227,24 @@ script:
             # The slideshow activity is not exported, so it can't be started directly.
             # Tested by hand over adb: Splash -> dashboard (Art Gallery focused by
             # default) -> Enter -> Art Gallery page (Play focused) -> Enter -> slideshow.
+            # Every Enter is guarded: HA silently skips calls to an unavailable entity,
+            # so without these checks a failed launch would press Enter on the home
+            # screen and open whatever tile is focused.
             sequence:
+              - condition: template
+                value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
               - action: androidtv.adb_command
                 target:
                   entity_id: media_player.fresco_tv_adb
                 data:
                   command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+              - wait_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
+                timeout: "00:00:20"
+                continue_on_timeout: false
               - delay:
-                  seconds: 8
+                  seconds: 6
+              - condition: template
+                value_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
               - action: remote.send_command
                 target:
                   entity_id: remote.fresco_tv
@@ -216,14 +252,14 @@ script:
                   command: DPAD_CENTER
               - delay:
                   seconds: 3
+              - condition: template
+                value_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
               - action: remote.send_command
                 target:
                   entity_id: remote.fresco_tv
                 data:
                   command: DPAD_CENTER
-              # Backlight can only be set once the slideshow is up.
-              - delay:
-                  seconds: 4
+              # The backlight script waits on the TV for the slideshow before pressing keys.
               - action: script.fresco_apply_brightness
 
 automation:
@@ -238,6 +274,10 @@ automation:
       - trigger: state
         entity_id: binary_sensor.heat_commander_motion
         to: "on"
+        # A sensor coming back after an HA restart or HomeKit drop is not motion.
+        not_from:
+          - unavailable
+          - unknown
     conditions:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
@@ -245,22 +285,26 @@ automation:
       - condition: state
         entity_id: binary_sensor.fresco_auto_on_allowed_now
         state: "on"
-      # 'unavailable' covers a TV that dropped off the network in standby.
-      - condition: state
-        entity_id: media_player.fresco_tv
-        state:
-          - "off"
-          - unavailable
-          - unknown
+      # The TV must really be off. 'unavailable' (dropped off the network in standby)
+      # only counts if the Cast entity agrees the TV is not in use.
+      - condition: template
+        value_template: >
+          {% set tv = states('media_player.fresco_tv') %}
+          {{ tv == 'off' or (tv in ['unavailable', 'unknown']
+             and states('media_player.googletv6032') in ['off', 'unavailable', 'unknown']) }}
     actions:
-      # Wake through both paths; either may fail if the TV is unreachable.
+      # Wake: Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
+      # nothing on a TV that is already awake. (Cast turn_on is not used: it can
+      # launch the Cast receiver screen.)
       - action: media_player.turn_on
         target:
           entity_id: media_player.fresco_tv
         continue_on_error: true
-      - action: media_player.turn_on
+      - action: androidtv.adb_command
         target:
-          entity_id: media_player.googletv6032
+          entity_id: media_player.fresco_tv_adb
+        data:
+          command: input keyevent 224
         continue_on_error: true
       # Wait for the TV to come up (the Fresco is slow: 2 GB RAM), then settle.
       - wait_template: >
@@ -274,7 +318,8 @@ automation:
 
   # -------------------------------------------------------------------------
   # 2. No motion: turn the TV off once the active block's "stay on" time has passed
-  #    since the sensor cleared, but only if the TV is showing art
+  #    since the sensor stopped reporting motion, but only while the TV shows art or
+  #    sits on its home screen
   # -------------------------------------------------------------------------
   - id: fresco_motion_off
     alias: "Fresco - Off After Stay-On Time"
@@ -288,13 +333,13 @@ automation:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
         state: "on"
-      - condition: state
-        entity_id: binary_sensor.heat_commander_motion
-        state: "off"
+      # "Not on" rather than "off": a sensor that dropped to unavailable must not keep
+      # the TV on all night. last_changed covers both clear and unavailable.
       - condition: template
         value_template: >
-          {{ (now() - states.binary_sensor.heat_commander_motion.last_changed).total_seconds()
-             >= (states('sensor.fresco_stay_on_minutes') | int(15)) * 60 }}
+          {{ not is_state('binary_sensor.heat_commander_motion', 'on')
+             and (now() - states.binary_sensor.heat_commander_motion.last_changed).total_seconds()
+                 >= (states('sensor.fresco_stay_on_minutes') | int(15)) * 60 }}
       - condition: not
         conditions:
           - condition: state
@@ -304,12 +349,25 @@ automation:
               - unavailable
               - unknown
       - condition: state
-        entity_id: binary_sensor.fresco_showing_art
+        entity_id: binary_sensor.fresco_off_eligible
         state: "on"
     actions:
-      - action: media_player.turn_off
-        target:
-          entity_id: media_player.fresco_tv
+      # ADB SLEEP (keycode 223) only ever sleeps. The Android TV Remote turn_off sends
+      # a POWER toggle, which would turn the TV ON if HA's view of it were stale.
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
+            sequence:
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.fresco_tv_adb
+                data:
+                  command: input keyevent 223
+        default:
+          - action: media_player.turn_off
+            target:
+              entity_id: media_player.fresco_tv
 
   # -------------------------------------------------------------------------
   # 3. Apply the backlight whenever the target changes: a block change, a sky-tier
@@ -317,20 +375,28 @@ automation:
   # -------------------------------------------------------------------------
   - id: fresco_brightness_schedule
     alias: "Fresco - Apply Scheduled Backlight"
+    # restart + the delay = debounce: several changes in a row send one key sequence.
     mode: restart
     triggers:
       - trigger: state
         entity_id: sensor.fresco_backlight_level
+        # A restart or template reload is not a change of target.
+        not_from:
+          - unavailable
+          - unknown
     conditions:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
         state: "on"
     actions:
-      # The script itself only acts while Gallery is the foreground app.
+      - delay:
+          seconds: 10
+      # The script only sends keys once the TV reports the slideshow in front.
       - action: script.fresco_apply_brightness
 
   # -------------------------------------------------------------------------
   # 4. Remember whether Gallery was running when the TV shut off
+  #    (bookkeeping only; it never acts on the TV, so it runs even with the master off)
   # -------------------------------------------------------------------------
   - id: fresco_remember_gallery
     alias: "Fresco - Remember Gallery At Shutdown"
@@ -353,8 +419,8 @@ automation:
           entity_id: input_boolean.fresco_resume_pending
 
   # -------------------------------------------------------------------------
-  # 5. TV turned on again (remote, Cast, anything but the motion automation):
-  #    bring Gallery back if it was running when the TV shut off
+  # 5. TV turned on again (remote, anything but the motion automation): bring Gallery
+  #    back if it was running when the TV shut off
   # -------------------------------------------------------------------------
   - id: fresco_resume_gallery
     alias: "Fresco - Resume Gallery On Power-On"
@@ -364,11 +430,17 @@ automation:
       - trigger: state
         entity_id: media_player.fresco_tv
     conditions:
+      - condition: state
+        entity_id: input_boolean.fresco_automation_enabled
+        state: "on"
+      # A real power-on: from off/unavailable, and the TV had been in that state for
+      # more than 2 minutes. An HA restart (entity briefly unavailable) is not a power-on.
       - condition: template
         value_template: >
           {{ trigger.from_state is not none and trigger.to_state is not none
              and trigger.from_state.state in ['off', 'unavailable']
-             and trigger.to_state.state not in ['off', 'unavailable', 'unknown'] }}
+             and trigger.to_state.state not in ['off', 'unavailable', 'unknown']
+             and (now() - trigger.from_state.last_changed).total_seconds() > 120 }}
       - condition: state
         entity_id: input_boolean.fresco_resume_enabled
         state: "on"
@@ -381,12 +453,17 @@ automation:
           {{ state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
              and is_state('script.fresco_start_art', 'off') }}
     actions:
+      # One resume per shutdown, whatever happens next.
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.fresco_resume_pending
       - delay:
           seconds: 10
       # Only take over if the TV settled on its home screen (not an app someone chose,
-      # not Gallery resuming by itself). Launcher package seen on this TV.
+      # not Gallery resuming by itself). A missing app_id does not count as home.
+      # start_art re-checks before every Enter.
       - condition: template
         value_template: >
           {{ state_attr('media_player.fresco_tv', 'app_id') in
-             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', none, ''] }}
+             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] }}
       - action: script.fresco_start_art

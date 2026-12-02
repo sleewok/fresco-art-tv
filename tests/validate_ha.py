@@ -248,38 +248,96 @@ s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
 check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
 check("no weather entity at all -> clear", s["sensor.fresco_sky"].state, "clear")
 
-print("\n3f. Backlight key command")
-cmd_src = a["script"]["fresco_apply_brightness"]["sequence"][1]["data"]["command"]
+def auto(alias):
+    """Find an automation by alias, so reordering the file doesn't break the checks."""
+    for x in a["automation"]:
+        if x["alias"] == alias:
+            return x
+    raise KeyError(alias)
+
+
+def find_cond(conds, needle):
+    """First template condition whose text contains needle."""
+    for c in conds:
+        src = c if isinstance(c, str) else c.get("value_template", "")
+        if needle in src:
+            return src
+    raise KeyError(needle)
+
+
+print("\n3f. Backlight key command (lock, on-TV slideshow gate, key counts)")
+seq = a["script"]["fresco_apply_brightness"]["sequence"]
+cmd_src = next(x for x in seq if x.get("action") == "androidtv.adb_command")["data"]["command"]
+check("script mode is queued", a["script"]["fresco_apply_brightness"]["mode"], "queued")
+check("script ends with a delay (serialises runs)", "delay" in seq[-1], True)
 for lvl in (35, 0, 100, 150):
     s = {"sensor.fresco_backlight_level": State(str(lvl))}
     out = render(cmd_src, s, at(12, 0))
-    lefts, rights = out.count(" 21"), out.count(" 22")
+    keys = out.split("input keyevent 20 20;", 1)[1]
+    lefts, rights = keys.split().count("21"), keys.split().count("22")
     want_r = min(max(lvl, 0), 100)
-    check(f"level {lvl}: Left x100, Right x{want_r}, backgrounded", (lefts, rights, out.endswith("&"), out.startswith("nohup sh -c '")), (100, want_r, True, True))
+    check(f"level {lvl}: Left x100, Right x{want_r}, backgrounded",
+          (lefts, rights, out.endswith("&"), out.startswith("nohup sh -c '")), (100, want_r, True, True))
+check("lock taken before keys", out.index("mkdir $L") < out.index("input keyevent 82"), True)
+check("slideshow gate before keys", out.index("topResumedActivity=.*ImagePlayActivity") < out.index("input keyevent 82"), True)
+check("single quotes balanced inside sh -c", out.count("'") % 2, 0)
 
 print("\n3g. Remember-Gallery action and resume conditions")
-rem = a["automation"][3]
+rem = auto("Fresco - Remember Gallery At Shutdown")
 act = rem["actions"][0]["action"]
 for app, want in (("com.mk.tv.gallery", "input_boolean.turn_on"), ("com.netflix.ninja", "input_boolean.turn_off"), (None, "input_boolean.turn_off")):
     trig = {"from_state": State("on", {"app_id": app} if app else {}), "to_state": State("off")}
     check(f"shutdown from {app}", render(act, {}, at(12, 0), trigger=trig), want)
 cond = rem["conditions"][0]["value_template"]
 check("off -> unavailable ignored", render(cond, {}, at(12, 0), trigger={"from_state": State("off"), "to_state": State("unavailable")}), "False")
-res = a["automation"][4]
-c0 = res["conditions"][0]["value_template"]
-for frm, to, want in (("off", "on", "True"), ("unavailable", "idle", "True"), ("on", "playing", "False"), ("off", "unavailable", "False")):
-    check(f"resume trigger {frm}->{to}", render(c0, {}, at(12, 0), trigger={"from_state": State(frm), "to_state": State(to)}), want)
-home = res["actions"][1]["value_template"]
-for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "False"), ("com.netflix.ninja", "False")):
-    check(f"resume takes over from {app}", render(home, {"media_player.fresco_tv": State("on", {"app_id": app})}, at(12, 0)), want)
+res = auto("Fresco - Resume Gallery On Power-On")
+check("resume gated on master switch", any(isinstance(c, dict) and c.get("entity_id") == "input_boolean.fresco_automation_enabled" for c in res["conditions"]), True)
+c0 = find_cond(res["conditions"], "trigger.from_state.state in")
+now = at(12, 0)
+for frm, ago, to, want in (("off", 600, "on", "True"), ("unavailable", 3600, "idle", "True"),
+                           ("unavailable", 30, "on", "False"),  # HA restart, not a power-on
+                           ("on", 600, "playing", "False"), ("off", 600, "unavailable", "False")):
+    trig = {"from_state": State(frm, last_changed=now - timedelta(seconds=ago)), "to_state": State(to)}
+    check(f"resume trigger {frm} ({ago}s) -> {to}", render(c0, {}, now, trigger=trig), want)
+check("resume clears pending first", res["actions"][0]["action"], "input_boolean.turn_off")
+home = find_cond([x for x in res["actions"] if isinstance(x, dict) and x.get("condition") == "template"], "app_id")
+for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "False"), ("com.netflix.ninja", "False"), (None, "False")):
+    check(f"resume takes over from {app}", render(home, {"media_player.fresco_tv": State("on", {"app_id": app} if app else {})}, now), want)
 
 print("\n3h. Off automation stay-on timing (stay 15 min)")
-off_t = a["automation"][1]["conditions"][2]["value_template"]
-for mins, want in ((14, "False"), (15, "True"), (40, "True")):
-    now = at(12, 0)
-    s = {"binary_sensor.heat_commander_motion": State("off", last_changed=now - timedelta(minutes=mins)),
+off = auto("Fresco - Off After Stay-On Time")
+off_t = find_cond(off["conditions"], "last_changed")
+for motion, mins, want in (("off", 14, "False"), ("off", 15, "True"), ("off", 40, "True"),
+                           ("unavailable", 20, "True"),  # HomeKit drop must not keep the TV on
+                           ("on", 40, "False")):
+    s = {"binary_sensor.heat_commander_motion": State(motion, last_changed=now - timedelta(minutes=mins)),
          "sensor.fresco_stay_on_minutes": State("15")}
-    check(f"{mins} min since clear", render(off_t, s, now), want)
+    check(f"motion {motion} for {mins} min", render(off_t, s, now), want)
+check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")
+
+print("\n3j. Showing-art and off-eligible guards")
+ids = "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
+art_t, elig_t = tmpl(a, "binary_sensor", "Fresco showing art"), tmpl(a, "binary_sensor", "Fresco off eligible")
+for app, lst, want_art, want_elig in (("com.mk.tv.gallery", ids, "True", "True"),
+                                      ("com.google.android.apps.tv.launcherx", ids, "False", "True"),
+                                      ("com.netflix.ninja", ids, "False", "False"),
+                                      (None, ids + ",", "False", "False"),     # trailing comma + no app_id
+                                      (None, "", "False", "False")):          # empty list + no app_id
+    s = {"media_player.fresco_tv": State("on", {"app_id": app} if app else {}), "input_text.fresco_art_app_ids": State(lst)}
+    got_art = render(art_t, s, now)
+    s["binary_sensor.fresco_showing_art"] = State("on" if got_art == "True" else "off")
+    check(f"app={app} list={'(empty)' if not lst else '...' + lst[-12:]}", (got_art, render(elig_t, s, now)), (want_art, want_elig))
+
+print("\n3k. Motion-on: 'TV is off' condition and trigger")
+mon = auto("Fresco - Motion On")
+check("trigger ignores unavailable -> on", sorted(mon["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
+tv_off = find_cond(mon["conditions"], "media_player.googletv6032")
+for tv, cast, want in (("off", "playing", "True"), ("unavailable", "playing", "False"), ("unknown", "off", "True"),
+                       ("on", "off", "False"), ("unavailable", "unavailable", "True")):
+    s = {"media_player.fresco_tv": State(tv), "media_player.googletv6032": State(cast)}
+    check(f"tv={tv} cast={cast}", render(tv_off, s, now), want)
+check("brightness automation ignores restart", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
+check("defaults script never switches the master on", "fresco_automation_enabled" in yaml.safe_dump(b["script"]["fresco_load_default_schedule"]), False)
 
 print("\n3i. Load-defaults script: render every action for every block (as HA's repeat would)")
 rep = b["script"]["fresco_load_default_schedule"]["sequence"][0]["repeat"]
