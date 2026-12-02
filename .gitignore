@@ -1,0 +1,13 @@
+# adb binaries (download platform-tools from Google and extract here; see README)
+tools/
+
+# Output of the adb discovery scripts (device-specific)
+results/
+
+# Local Claude Code settings
+.claude/settings.local.json
+
+# Python
+.venv/
+__pycache__/
+*.pyc

@@ -1,0 +1,315 @@
+"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
+
+Mimics the parts of Home Assistant's template environment the package uses. It is a
+simulation, not Home Assistant: it proves syntax and logic, not integration behaviour.
+"""
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import yaml
+from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+ROOT = Path(sys.argv[1])
+PKG = ROOT / "homeassistant" / "packages"
+FILES = [PKG / "fresco_art.yaml", PKG / "fresco_art_blocks.yaml", ROOT / "homeassistant" / "dashboard_fresco.yaml"]
+TZ = timezone(timedelta(hours=-5))  # fixed local offset for the simulation
+failures = []
+
+
+def check(name, got, want):
+    ok = got == want
+    print(f"  [{'ok' if ok else 'FAIL'}] {name}: got {got!r}" + ("" if ok else f", want {want!r}"))
+    if not ok:
+        failures.append(name)
+
+
+# ---------------------------------------------------------------- 1. YAML parse
+class UniqueKeyLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for k, _ in node.value:
+            key = self.construct_object(k, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", k.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
+print("1. YAML parse (duplicate keys are errors)")
+docs = {}
+for f in FILES:
+    try:
+        docs[f.name] = yaml.load(f.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+        print(f"  [ok] {f.name}")
+    except yaml.YAMLError as e:
+        print(f"  [FAIL] {f.name}: {e}")
+        failures.append(f"parse {f.name}")
+if failures:
+    sys.exit(1)
+
+a, b = docs["fresco_art.yaml"], docs["fresco_art_blocks.yaml"]
+print("  cross-package: dict domains must not define the same key twice")
+for dom in set(a) & set(b):
+    if isinstance(a[dom], dict) and isinstance(b[dom], dict):
+        clash = set(a[dom]) & set(b[dom])
+        check(f"no clash in {dom}", sorted(clash), [])
+    elif isinstance(a[dom], list) and isinstance(b[dom], list):
+        print(f"  [ok] {dom}: both lists, HA merges them")
+    else:
+        check(f"{dom} same type in both packages", type(a[dom]).__name__, type(b[dom]).__name__)
+
+print("  no mapping key parsed as a boolean (on/off/yes/no unquoted)")
+
+
+def bool_keys(o, path=""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if isinstance(k, bool):
+                yield f"{path}.{k}"
+            yield from bool_keys(v, f"{path}.{k}")
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            yield from bool_keys(v, f"{path}[{i}]")
+
+
+for name, doc in docs.items():
+    check(f"boolean keys in {name}", list(bool_keys(doc)), [])
+
+# ---------------------------------------------------------------- 2. compile templates
+env = ImmutableSandboxedEnvironment()
+
+
+def walk(o, path=""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from walk(v, f"{path}.{k}")
+    elif isinstance(o, list):
+        for i, v in enumerate(o):
+            yield from walk(v, f"{path}[{i}]")
+    elif isinstance(o, str) and ("{{" in o or "{%" in o):
+        yield path, o
+
+
+print("\n2. Compile every Jinja template")
+count = 0
+for name in ("fresco_art.yaml", "fresco_art_blocks.yaml"):
+    for path, src in walk(docs[name]):
+        count += 1
+        try:
+            env.from_string(src)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [FAIL] {name}{path}: {e}")
+            failures.append(f"compile {path}")
+print(f"  compiled {count} templates, {sum(1 for x in failures if x.startswith('compile'))} failed")
+
+
+# ---------------------------------------------------------------- 3. simulate
+class State:
+    def __init__(self, state, attributes=None, last_changed=None):
+        self.state, self.attributes, self.last_changed = state, attributes or {}, last_changed
+
+
+class StatesProxy:
+    """Supports states('x.y') and states.x.y attribute access."""
+    def __init__(self, store):
+        self._s = store
+
+    def __call__(self, eid):
+        st = self._s.get(eid)
+        return st.state if st else "unknown"
+
+    def __getattr__(self, domain):
+        # The sandbox probes these markers; answering them would mark the proxy unsafe.
+        if domain.startswith("_") or domain in ("unsafe_callable", "alters_data"):
+            raise AttributeError(domain)
+        s = self._s
+
+        class D:
+            def __getattr__(self, obj):
+                return s.get(f"{domain}.{obj}")
+        return D()
+
+
+def render(src, store, now, **extra):
+    st = StatesProxy(store)
+    g = dict(
+        states=st,
+        state_attr=lambda e, a: (store[e].attributes.get(a) if e in store else None),
+        is_state=lambda e, v: st(e) == v,
+        now=lambda: now,
+        as_datetime=lambda s: datetime.fromisoformat(s),
+        as_local=lambda d: d.astimezone(TZ),
+        none=None,
+    )
+    g.update(extra)
+    return env.from_string(src).render(**g).strip()
+
+
+def tmpl(doc, kind, name):
+    for group in doc["template"]:
+        for ent in group.get(kind, []):
+            if ent["name"] == name:
+                return ent["state"]
+    raise KeyError(name)
+
+
+def iso(h, m, day=2):
+    return datetime(2026, 12, day, h, m, tzinfo=TZ).astimezone(timezone.utc).isoformat()
+
+
+DEFAULTS = {it["n"]: it for it in b["script"]["fresco_load_default_schedule"]["sequence"][0]["repeat"]["for_each"]}
+BLOCKS = len(DEFAULTS)
+
+
+def base_store(sunrise, sunset, overrides=None):
+    s = {"sun.sun": State("above_horizon", {"next_rising": iso(*sunrise), "next_setting": iso(*sunset)})}
+    for n, d in DEFAULTS.items():
+        d = {**d, **(overrides or {}).get(n, {})}
+        s[f"input_select.fresco_block{n}_start_mode"] = State(d["mode"])
+        s[f"input_datetime.fresco_block{n}_start"] = State(d["time"])
+        s[f"input_number.fresco_block{n}_offset"] = State(f"{float(d['offset'])}")
+        s[f"input_number.fresco_block{n}_backlight"] = State(f"{float(d['level_clear'])}")
+        s[f"input_number.fresco_block{n}_backlight_overcast"] = State(f"{float(d['level_overcast'])}")
+        s[f"input_number.fresco_block{n}_backlight_rain"] = State(f"{float(d['level_rain'])}")
+        s[f"input_number.fresco_block{n}_stay_on"] = State(f"{float(d['stay_minutes'])}")
+        s[f"input_boolean.fresco_block{n}_enabled"] = State("on" if d["allowed"] else "off")
+    s["input_number.fresco_overcast_threshold"] = State("70.0")
+    s["input_select.fresco_sky_mode"] = State("Auto")
+    return s
+
+
+def evaluate(store, now):
+    for n in range(1, BLOCKS + 1):
+        store[f"sensor.fresco_block_{n}_start_today"] = State(render(tmpl(b, "sensor", f"Fresco block {n} start today"), store, now))
+    store["sensor.fresco_schedule_block"] = State(render(tmpl(b, "sensor", "Fresco schedule block"), store, now))
+    for nm, eid in (("Fresco rain detected", "binary_sensor.fresco_rain_detected"),
+                    ("Fresco overcast detected", "binary_sensor.fresco_overcast_detected"),
+                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now")):
+        store[eid] = State("on" if render(tmpl(a, "binary_sensor", nm), store, now) == "True" else "off")
+    store["sensor.fresco_sky"] = State(render(tmpl(a, "sensor", "Fresco sky"), store, now))
+    store["sensor.fresco_backlight_level"] = State(render(tmpl(a, "sensor", "Fresco backlight level"), store, now))
+    store["sensor.fresco_stay_on_minutes"] = State(render(tmpl(a, "sensor", "Fresco stay on minutes"), store, now))
+    return store
+
+
+def at(h, m):
+    return datetime(2026, 12, 1, h, m, tzinfo=TZ)
+
+
+print("\n3a. Block start times and active block (summer-like: sunrise 06:00, sunset 20:30)")
+s = base_store((6, 0), (20, 30))
+evaluate(s, at(12, 0))
+check("start times", [s[f"sensor.fresco_block_{n}_start_today"].state for n in range(1, 7)],
+      ["06:30", "10:00", "18:30", "20:00", "21:30", "23:00"])
+for (h, m), want in [((0, 30), "6"), ((6, 29), "6"), ((6, 30), "1"), ((12, 0), "2"), ((19, 0), "3"),
+                     ((20, 15), "4"), ((22, 0), "5"), ((23, 30), "6")]:
+    check(f"block at {h:02d}:{m:02d}", evaluate(base_store((6, 0), (20, 30)), at(h, m))["sensor.fresco_schedule_block"].state, want)
+
+print("\n3b. Winter-like (sunrise 07:30, sunset 17:00)")
+s = evaluate(base_store((7, 30), (17, 0)), at(16, 45))
+check("start times", [s[f"sensor.fresco_block_{n}_start_today"].state for n in range(1, 7)],
+      ["08:00", "10:00", "15:00", "16:30", "18:00", "23:00"])
+check("block at 16:45", s["sensor.fresco_schedule_block"].state, "4")
+check("auto-on allowed at 16:45", s["binary_sensor.fresco_auto_on_allowed_now"].state, "on")
+s = evaluate(base_store((7, 30), (17, 0)), at(23, 15))
+check("auto-on blocked at 23:15 (block 6)", s["binary_sensor.fresco_auto_on_allowed_now"].state, "off")
+
+print("\n3c. Offset that wraps past midnight (block 5 = sunset + 300 min = 01:30)")
+ov = {5: {"offset": 300}}
+s = evaluate(base_store((6, 0), (20, 30), ov), at(1, 0))
+check("block 5 start", s["sensor.fresco_block_5_start_today"].state, "01:30")
+check("block at 01:00 (still block 6 from 23:00)", s["sensor.fresco_schedule_block"].state, "6")
+check("block at 01:45", evaluate(base_store((6, 0), (20, 30), ov), at(1, 45))["sensor.fresco_schedule_block"].state, "5")
+
+print("\n3d. Never configured (HA first start: mode 'Fixed time', time 00:00:00, booleans off)")
+s = base_store((6, 0), (20, 30), {n: {"mode": "Fixed time", "time": "00:00:00", "offset": 0, "allowed": False} for n in range(1, 7)})
+evaluate(s, at(14, 0))
+check("auto-on allowed", s["binary_sensor.fresco_auto_on_allowed_now"].state, "off")
+
+print("\n3e. Sky tiers and backlight level (block 2 at 12:00: clear 100 / overcast 80 / rain 65)")
+for cond, cov, mode, want_sky, want_lvl in [
+        ("sunny", 10, "Auto", "clear", "100"),
+        ("partlycloudy", 85, "Auto", "overcast", "80"),
+        ("partlycloudy", 40, "Auto", "clear", "100"),
+        ("cloudy", None, "Auto", "overcast", "80"),
+        ("fog", None, "Auto", "overcast", "80"),
+        ("rainy", 100, "Auto", "rain", "65"),
+        ("lightning-rainy", None, "Auto", "rain", "65"),
+        ("snowy", None, "Auto", "rain", "65"),
+        ("sunny", 0, "Always rain", "rain", "65"),
+        ("rainy", 100, "Always clear", "clear", "100")]:
+    s = base_store((6, 0), (20, 30))
+    s["input_select.fresco_sky_mode"] = State(mode)
+    s["weather.forecast_home"] = State(cond, {"cloud_coverage": cov} if cov is not None else {})
+    evaluate(s, at(12, 0))
+    check(f"{cond} cov={cov} mode={mode}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
+s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
+check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
+check("no weather entity at all -> clear", s["sensor.fresco_sky"].state, "clear")
+
+print("\n3f. Backlight key command")
+cmd_src = a["script"]["fresco_apply_brightness"]["sequence"][1]["data"]["command"]
+for lvl in (35, 0, 100, 150):
+    s = {"sensor.fresco_backlight_level": State(str(lvl))}
+    out = render(cmd_src, s, at(12, 0))
+    lefts, rights = out.count(" 21"), out.count(" 22")
+    want_r = min(max(lvl, 0), 100)
+    check(f"level {lvl}: Left x100, Right x{want_r}, backgrounded", (lefts, rights, out.endswith("&"), out.startswith("nohup sh -c '")), (100, want_r, True, True))
+
+print("\n3g. Remember-Gallery action and resume conditions")
+rem = a["automation"][3]
+act = rem["actions"][0]["action"]
+for app, want in (("com.mk.tv.gallery", "input_boolean.turn_on"), ("com.netflix.ninja", "input_boolean.turn_off"), (None, "input_boolean.turn_off")):
+    trig = {"from_state": State("on", {"app_id": app} if app else {}), "to_state": State("off")}
+    check(f"shutdown from {app}", render(act, {}, at(12, 0), trigger=trig), want)
+cond = rem["conditions"][0]["value_template"]
+check("off -> unavailable ignored", render(cond, {}, at(12, 0), trigger={"from_state": State("off"), "to_state": State("unavailable")}), "False")
+res = a["automation"][4]
+c0 = res["conditions"][0]["value_template"]
+for frm, to, want in (("off", "on", "True"), ("unavailable", "idle", "True"), ("on", "playing", "False"), ("off", "unavailable", "False")):
+    check(f"resume trigger {frm}->{to}", render(c0, {}, at(12, 0), trigger={"from_state": State(frm), "to_state": State(to)}), want)
+home = res["actions"][1]["value_template"]
+for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "False"), ("com.netflix.ninja", "False")):
+    check(f"resume takes over from {app}", render(home, {"media_player.fresco_tv": State("on", {"app_id": app})}, at(12, 0)), want)
+
+print("\n3h. Off automation stay-on timing (stay 15 min)")
+off_t = a["automation"][1]["conditions"][2]["value_template"]
+for mins, want in ((14, "False"), (15, "True"), (40, "True")):
+    now = at(12, 0)
+    s = {"binary_sensor.heat_commander_motion": State("off", last_changed=now - timedelta(minutes=mins)),
+         "sensor.fresco_stay_on_minutes": State("15")}
+    check(f"{mins} min since clear", render(off_t, s, now), want)
+
+print("\n3i. Load-defaults script: render every action for every block (as HA's repeat would)")
+rep = b["script"]["fresco_load_default_schedule"]["sequence"][0]["repeat"]
+expect_entity = {
+    "input_select.select_option": ("option", None),
+    "input_datetime.set_datetime": ("time", None),
+}
+for item in rep["for_each"]:
+    n = item["n"]
+    for step in rep["sequence"]:
+        action = render(step["action"], {}, at(12, 0), repeat={"item": item})
+        eid = render(step["target"]["entity_id"], {}, at(12, 0), repeat={"item": item})
+        data = {k: render(str(v), {}, at(12, 0), repeat={"item": item}) for k, v in step.get("data", {}).items()}
+        ok_eid = eid.startswith(("input_", )) and f"fresco_block{n}_" in eid
+        if action == "input_number.set_value":
+            try:
+                float(data["value"])
+                ok_val = True
+            except ValueError:
+                ok_val = False
+        elif action == "input_select.select_option":
+            ok_val = data["option"] in ("Fixed time", "Sunrise", "Sunset")
+        elif action == "input_datetime.set_datetime":
+            ok_val = len(data["time"]) == 8 and data["time"][2] == ":"
+        else:
+            ok_val = action in ("input_boolean.turn_on", "input_boolean.turn_off")
+        if not (ok_eid and ok_val):
+            check(f"block {n} {action} {eid} {data}", False, True)
+print(f"  rendered {len(rep['for_each']) * len(rep['sequence'])} actions; failures above if any")
+check("block 1 backlight value", render(rep["sequence"][3]["data"]["value"], {}, at(12, 0), repeat={"item": rep["for_each"][0]}), "85")
+
+print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
+sys.exit(1 if failures else 0)
