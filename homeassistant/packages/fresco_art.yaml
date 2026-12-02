@@ -162,7 +162,15 @@ script:
   # Drives the Gallery slideshow's own Backlight slider with key presses (it has no
   # other external interface; see BACKLIGHT-NOTES.md). Menu opens a row carousel that
   # remembers its last row, so the sequence goes to the top row first (Up x4), then
-  # down to Backlight (Down x2), then Left x100 to reach 0, then Right x level.
+  # down to Backlight (Down x2).
+  #
+  # Only the difference is pressed. Gallery logs every slider value it applies
+  # ("SystemMethod ... setBackLight:N", also when a slideshow starts), so the TV reads
+  # the current value from its log first:
+  #   - already at the target: nothing is pressed and the menu never appears;
+  #   - known: Right or Left x |target - current|, then the log is read again and
+  #     any remaining difference is corrected once;
+  #   - unknown (log rolled over): the old full reset, Left x100 then Right x target.
   #
   # It runs in the background ON THE TV. HA's ADB integration kills a plain
   # `nohup ... &` child when its session closes, and cuts foreground commands off at
@@ -170,6 +178,9 @@ script:
   # fork, `( nohup ... & ); sleep 1`, which survives the session. Because of that:
   #   - a lock directory on the TV makes runs wait for each other (a lock older than
   #     2 minutes is from a killed run and is cleared), and
+  #   - after the keys, the log is read once more and any remaining difference is
+  #     pressed while the menu is still open (no 100-key reset that could land after
+  #     the menu has closed and flip through artworks instead),
   #   - the keys are only sent once the TV itself reports the slideshow activity in
   #     front (waits up to 15 s), so they can never land in Gallery's menus or in
   #     another app. Lock and gate were tested on the TV with echo in place of keys.
@@ -192,20 +203,32 @@ script:
             i=0; until mkdir $L 2>/dev/null; do i=$((i+1)); [ $i -ge 30 ] && exit 0; sleep 1; done;
             trap "rmdir $L" EXIT;
             i=0; until dumpsys activity activities | grep -q "topResumedActivity=.*ImagePlayActivity"; do i=$((i+1)); [ $i -ge 15 ] && exit 0; sleep 1; done;
-            input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20;
-            input keyevent {{ "21 " * 100 }}{% if lvl > 0 %}; input keyevent {{ "22 " * lvl }}{% endif %}' >/dev/null 2>&1 </dev/null &); sleep 1
+            sleep 1; T={{ lvl }};
+            cur() { logcat -d -b main -s SystemMethod:D | grep -o "setBackLight:[0-9]*" | tail -n 1 | cut -d: -f2; };
+            press() { s=""; n=$2; while [ $n -gt 0 ]; do s="$s $1"; n=$((n-1)); done; [ -n "$s" ] && input keyevent $s; };
+            C=$(cur); [ "$C" = "$T" ] && exit 0;
+            step() { if [ $T -gt $1 ]; then press 22 $((T-$1)); else press 21 $(($1-T)); fi; };
+            input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20; sleep 0.5;
+            if [ -z "$C" ]; then press 21 100; press 22 $T; exit 0; fi;
+            step $C; sleep 1; C=$(cur); [ -n "$C" ] && [ "$C" != "$T" ] && step $C' >/dev/null 2>&1 </dev/null &); sleep 1
       - delay:
           seconds: 10
 
   # Start art on a TV that is already on, then set the scheduled backlight.
+  #   takeover: true  = may replace another app (motion-on: the TV was just woken,
+  #                     nobody is watching it);
+  #             false = only act from the home screen or a Gallery screen (resume).
   fresco_start_art:
     alias: Fresco - start art
     mode: single
     max_exceeded: silent
+    fields:
+      takeover:
+        description: Replace another app in front (true for motion-on, false for resume)
+        default: false
+        selector:
+          boolean:
     sequence:
-      # No "Gallery is already open" shortcut: HA can't tell the slideshow from Gallery's
-      # own pages (same app_id), and relaunching Splash always lands on the Gallery
-      # dashboard, so the full sequence below is the reliable path in every case.
       - choose:
           - conditions:
               - condition: state
@@ -234,41 +257,70 @@ script:
                 entity_id: input_select.fresco_art_method
                 state: gallery_native
             # The slideshow activity is not exported, so it can't be started directly.
-            # Tested by hand over adb: Splash -> dashboard (Art Gallery focused by
-            # default) -> Enter -> Art Gallery page (Play focused) -> Enter -> slideshow.
-            # Every Enter is guarded: HA silently skips calls to an unavailable entity,
-            # so without these checks a failed launch would press Enter on the home
-            # screen and open whatever tile is focused.
+            # HA can't tell Gallery's screens apart (same app_id), but the TV can, so
+            # each round asks the TV which screen is in front and takes one step:
+            #   slideshow (ImagePlayActivity)          -> done
+            #   art page (ArtistGalleryActivity, Play focused), or
+            #   Gallery dashboard (MainActivity)       -> Enter
+            #   Gallery splash                         -> wait
+            #   home screen (or any app, if takeover)  -> launch Gallery (Splash)
+            #   any other app, no takeover             -> stop, touch nothing
+            # So a TV that comes back on into Gallery's art page needs one Enter, not
+            # the whole sequence. Every Enter follows a check that a Gallery screen is
+            # in front, so a failed launch can never press Enter on the home screen.
             sequence:
               - condition: template
                 value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
-              - action: androidtv.adb_command
-                target:
-                  entity_id: media_player.android_tv_192_168_0_133
-                data:
-                  command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
-              - wait_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
-                timeout: "00:00:20"
-                continue_on_timeout: false
-              - delay:
-                  seconds: 6
+              - repeat:
+                  sequence:
+                    - action: androidtv.adb_command
+                      target:
+                        entity_id: media_player.android_tv_192_168_0_133
+                      data:
+                        command: dumpsys activity activities | grep -m1 topResumedActivity
+                    - variables:
+                        screen: >-
+                          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                          {% if 'ImagePlayActivity' in r %}slideshow
+                          {% elif 'ArtistGalleryActivity' in r or 'com.mk.tv.gallery/.ui.main.MainActivity' in r %}gallery_page
+                          {% elif 'com.mk.tv.gallery/' in r %}gallery_loading
+                          {% elif 'launcherx' in r or 'tvlauncher' in r %}home
+                          {% else %}other
+                          {% endif %}
+                    - choose:
+                        - conditions: "{{ screen == 'gallery_page' }}"
+                          sequence:
+                            - action: remote.send_command
+                              target:
+                                entity_id: remote.family_room
+                              data:
+                                command: DPAD_CENTER
+                            - delay:
+                                seconds: 4
+                        - conditions: "{{ screen == 'gallery_loading' }}"
+                          sequence:
+                            - delay:
+                                seconds: 3
+                        - conditions: "{{ screen == 'home' or (screen == 'other' and takeover | default(false) | bool) }}"
+                          sequence:
+                            - action: androidtv.adb_command
+                              target:
+                                entity_id: media_player.android_tv_192_168_0_133
+                              data:
+                                command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+                            - delay:
+                                seconds: 8
+                  # Re-reads the last answer from the TV (the variables above are local
+                  # to each round). Stops on the slideshow, on another app when not
+                  # taking over, or after 6 rounds (a full launch needs 4).
+                  until: >-
+                    {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                    {{ 'ImagePlayActivity' in r or repeat.index >= 6
+                       or ('com.mk.tv.gallery/' not in r and 'launcherx' not in r and 'tvlauncher' not in r
+                           and not (takeover | default(false) | bool)) }}
               - condition: template
-                value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
-              - action: remote.send_command
-                target:
-                  entity_id: remote.family_room
-                data:
-                  command: DPAD_CENTER
-              - delay:
-                  seconds: 3
-              - condition: template
-                value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
-              - action: remote.send_command
-                target:
-                  entity_id: remote.family_room
-                data:
-                  command: DPAD_CENTER
-              # The backlight script waits on the TV for the slideshow before pressing keys.
+                value_template: "{{ 'ImagePlayActivity' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}"
+              # Reads the slider value Gallery just re-applied and presses only the difference.
               - action: script.fresco_apply_brightness
 
 automation:
@@ -323,7 +375,11 @@ automation:
         continue_on_timeout: true
       - delay:
           seconds: 8
+      # takeover: the TV was off a moment ago, so whatever app it woke into is not
+      # being watched.
       - action: script.fresco_start_art
+        data:
+          takeover: true
         continue_on_error: true
 
   # -------------------------------------------------------------------------
@@ -481,11 +537,14 @@ automation:
           entity_id: input_boolean.fresco_resume_pending
       - delay:
           seconds: 10
-      # Only take over if the TV settled on its home screen (not an app someone chose,
-      # not Gallery resuming by itself). A missing app_id does not count as home.
-      # start_art re-checks before every Enter.
+      # Act if the TV settled on its home screen or came back into Gallery (usually its
+      # art page with Play focused: start_art then needs one Enter). Never over an app
+      # someone chose; a missing app_id doesn't count. start_art (takeover off) asks the
+      # TV which screen is in front before every step.
       - condition: template
         value_template: >
           {{ state_attr('media_player.family_room', 'app_id') in
-             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] }}
+             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
       - action: script.fresco_start_art
+        data:
+          takeover: false

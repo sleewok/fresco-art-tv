@@ -1,6 +1,6 @@
 # Fresco art TV: project plan and status
 
-Last updated: 2026-12-02, after Phases 0-2 were carried out and Phase 3 was started. This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
+Last updated: 2026-12-02 (smarter start-art and backlight added, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
 The onn Fresco 65" art TV in the family room (model R10G, Android 14) should:
@@ -19,10 +19,10 @@ Home Assistant (HA) is the only hub.
 | HA package | **Live.** The repo version is deployed (config check valid). The master switch `input_boolean.fresco_automation_enabled` is **on**. |
 | Integrations | **Android TV Remote** (`media_player.family_room`, `remote.family_room`) and **ADB** (`media_player.android_tv_192_168_0_133`, port 5555) are set up and working. |
 | ADB port 5555 after a TV reboot | **Survives.** The TV re-opens 5555 at boot (`service.adb.tcp.port=5555`), and HA reconnected on its own about 90 s after the reboot. |
-| Start art from HA | **Verified** from the home screen, from Gallery's art page, after sleep, and after a reboot. The slideshow is up in about 12 s. |
-| Backlight from HA | **Verified.** Scheduled level reached. Queued runs are serialised. No keys are sent unless the slideshow is in front. |
+| Start art from HA | **Verified.** It asks the TV which screen is in front and takes one step at a time. Art page: 1 Enter. Dashboard: 2 Enters. Home screen: launch. Another app: left alone for resume, replaced for motion-on. |
+| Backlight from HA | **Verified.** It reads the current slider value from Gallery's log and presses only the difference; nothing when already at level. Queued runs are serialised. No keys are sent unless the slideshow is in front. |
 | Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
-| Resume after power-on | **Verified** after a fix: off for more than 2 min, then power on, gives the slideshow with the scheduled backlight. The TV does not do this by itself: it goes to the home screen. |
+| Resume after power-on | **Verified.** It acts when the TV comes back to the home screen or into Gallery (the remote's power button often lands on Gallery's art page, which then needs one Enter). |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
 | Schedule and sky tiers | **Working in HA.** Starts follow sunrise and sunset. The sky override switched the backlight target (rain 30, clear 35). |
@@ -70,7 +70,7 @@ Home Assistant (HA) is the only hub.
 - [x] Dashboard added.
 - [x] Master switch on, with the default schedule.
 - [x] **First real off.** Seen 2026-12-02 00:07, exactly stay-on after motion cleared.
-- [ ] **Watch the first real morning.** The first motion after block 1 starts (07:48 today) should wake the TV from overnight standby and show art. This also answers "wake after several hours off".
+- [x] **First real morning** (2026-12-02, about 08:06): the TV woke from overnight standby and showed art at block 1's level, going by the TV's log.
 - [ ] **60-minute sleep timer.** Check whether the TV sleeps by itself after an hour of slideshow in an occupied room (`sleep_timeout=3600000`). If it does, set it longer or to never in the TV's settings, or ask for it to be set over ADB.
 - [ ] **Supervised check** (you, when home):
   - walk in: art;

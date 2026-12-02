@@ -80,6 +80,21 @@ for name, doc in docs.items():
 env = ImmutableSandboxedEnvironment()
 
 
+def _ha_bool(value, default=False):
+    """Home Assistant's `bool` filter: true/false/on/off/yes/no/1/0 and real booleans."""
+    if isinstance(value, bool):
+        return value
+    s = str(value).strip().lower()
+    if s in ("true", "on", "yes", "1", "enable"):
+        return True
+    if s in ("false", "off", "no", "0", "disable", "none", ""):
+        return False
+    return default
+
+
+env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
+
+
 def walk(o, path=""):
     if isinstance(o, dict):
         for k, v in o.items():
@@ -265,22 +280,57 @@ def find_cond(conds, needle):
     raise KeyError(needle)
 
 
-print("\n3f. Backlight key command (lock, on-TV slideshow gate, key counts)")
+print("\n3f. Backlight command (lock, on-TV slideshow gate, read-then-difference)")
 seq = a["script"]["fresco_apply_brightness"]["sequence"]
 cmd_src = next(x for x in seq if x.get("action") == "androidtv.adb_command")["data"]["command"]
 check("script mode is queued", a["script"]["fresco_apply_brightness"]["mode"], "queued")
 check("script ends with a delay (serialises runs)", "delay" in seq[-1], True)
-for lvl in (35, 0, 100, 150):
-    s = {"sensor.fresco_backlight_level": State(str(lvl))}
-    out = render(cmd_src, s, at(12, 0))
-    keys = out.split("input keyevent 20 20;", 1)[1]
-    lefts, rights = keys.split().count("21"), keys.split().count("22")
-    want_r = min(max(lvl, 0), 100)
-    check(f"level {lvl}: Left x100, Right x{want_r}, backgrounded",
-          (lefts, rights, out.endswith("&); sleep 1"), out.startswith("(nohup sh -c '")), (100, want_r, True, True))
-check("lock taken before keys", out.index("mkdir $L") < out.index("input keyevent 82"), True)
-check("slideshow gate before keys", out.index("topResumedActivity=.*ImagePlayActivity") < out.index("input keyevent 82"), True)
-check("single quotes balanced inside sh -c", out.count("'") % 2, 0)
+for lvl, want_t in ((35, 35), (0, 0), (100, 100), (150, 100), (-5, 0)):
+    out = render(cmd_src, {"sensor.fresco_backlight_level": State(str(lvl))}, at(12, 0))
+    check(f"level {lvl}: target T={want_t}, double-fork background",
+          (f"T={want_t};" in out, out.endswith("&); sleep 1"), out.startswith("(nohup sh -c '")), (True, True, True))
+menu = out.index("input keyevent 82")
+check("lock taken before the menu opens", out.index("mkdir $L") < menu, True)
+check("slideshow gate before the menu opens", out.index("topResumedActivity=.*ImagePlayActivity") < menu, True)
+check("current value read, and no-op exit, before the menu opens", out.index('C=$(cur); [ "$C" = "$T" ] && exit 0') < menu, True)
+check("value read from Gallery's own log line", 'grep -o "setBackLight:[0-9]*"' in out, True)
+check("full reset only when the value is unknown", out.count("press 21 100"), 1)
+check("full reset sits in the unknown-value branch", 'if [ -z "$C" ]; then press 21 100; press 22 $T; exit 0; fi' in out, True)
+check("only the two outer single quotes (sh -c body has none)", out.count("'"), 2)
+
+print("\n3l. Start art: TV screen classification and stop rule")
+now = at(12, 0)
+sa =a["script"]["fresco_start_art"]
+gal = next(c for c in sa["sequence"][0]["choose"] if "gallery_native" in yaml.safe_dump(c["conditions"]))
+rep = next(x for x in gal["sequence"] if "repeat" in x)["repeat"]
+screen_t = next(x for x in rep["sequence"] if "variables" in x)["variables"]["screen"]
+until_t = rep["until"]
+adb = "media_player.android_tv_192_168_0_133"
+R = lambda act: f"    topResumedActivity=ActivityRecord{{e354afd u0 {act} t147}}"
+cases = {
+    "com.mk.tv.gallery/.ui.ImagePlayActivity": "slideshow",
+    "com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity": "gallery_page",
+    "com.mk.tv.gallery/.ui.main.MainActivity": "gallery_page",
+    "com.mk.tv.gallery/.ui.main.SplashActivity": "gallery_loading",
+    "com.google.android.apps.tv.launcherx/.home.HomeActivity": "home",
+    "com.disney.disneyplus/com.bamtechmedia.dominguez.player.ui.playback.PlaybackActivity": "other",
+}
+for act, want in cases.items():
+    check(f"screen for {act.split('/')[-1]}", render(screen_t, {adb: State("idle", {"adb_response": R(act)})}, now), want)
+check("screen with no response yet", render(screen_t, {adb: State("idle", {})}, now), "other")
+# (activity, round, takeover, expected stop)
+for act, idx, tko, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", 1, False, "True"),
+                            ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", 1, False, "False"),
+                            ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 1, False, "False"),
+                            ("com.disney.disneyplus/x.PlaybackActivity", 1, False, "True"),   # resume: never over another app
+                            ("com.disney.disneyplus/x.PlaybackActivity", 1, True, "False"),   # motion-on: may take over
+                            ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", 6, False, "True")):  # round limit
+    got = render(until_t, {adb: State("idle", {"adb_response": R(act)})}, now, repeat={"index": idx}, takeover=tko)
+    check(f"stop? {act.split('/')[-1]} round {idx} takeover={tko}", got, want)
+check("'Starting: Intent' reply after am start keeps going",
+      render(until_t, {adb: State("idle", {"adb_response": "Starting: Intent { cmp=com.mk.tv.gallery/.ui.main.SplashActivity }"})}, now, repeat={"index": 1}, takeover=False), "False")
+check("motion-on starts art with takeover", next(x for x in auto("Fresco - Motion On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], True)
+check("resume starts art without takeover", next(x for x in auto("Fresco - Resume Gallery On Power-On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], False)
 
 print("\n3g. Remember-Gallery action and resume conditions")
 rem = auto("Fresco - Remember Gallery At Shutdown")
@@ -308,8 +358,9 @@ for frm, ago, to, shut_ago, want in (
     check(f"resume {frm} ({ago}s) -> {to}, shutdown {shut_ago}s ago", render(c0, s, now, trigger=trig), want)
 check("resume clears pending first", res["actions"][0]["action"], "input_boolean.turn_off")
 home = find_cond([x for x in res["actions"] if isinstance(x, dict) and x.get("condition") == "template"], "app_id")
-for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "False"), ("com.netflix.ninja", "False"), (None, "False")):
-    check(f"resume takes over from {app}", render(home, {"media_player.family_room": State("on", {"app_id": app} if app else {})}, now), want)
+for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "True"),  # back in Gallery: one Enter
+                  ("com.netflix.ninja", "False"), (None, "False")):
+    check(f"resume acts when {app} is in front", render(home, {"media_player.family_room": State("on", {"app_id": app} if app else {})}, now), want)
 
 print("\n3h. Off automation stay-on timing (stay 15 min)")
 off = auto("Fresco - Off After Stay-On Time")
