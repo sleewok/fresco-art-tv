@@ -9,14 +9,14 @@
 #        homeassistant:
 #          packages: !include_dir_named packages
 #   2. Copy both files into <config>/packages/
-#   3. Entity IDs (this file only). Filled in from the HA entity registry on 2026-12-01:
-#        binary_sensor.heat_commander_motion   ecobee thermostat motion (HomeKit Device), Family Room
-#        media_player.googletv6032             the Fresco via Google Cast (used only as an on/off signal)
-#        weather.forecast_home                 Met.no weather
-#      STILL PLACEHOLDERS - these integrations are not set up in HA yet:
-#        media_player.fresco_tv                Android TV Remote media player
-#        remote.fresco_tv                      Android TV Remote remote entity
-#        media_player.fresco_tv_adb            Android Debug Bridge media player
+#   3. Entity IDs (this file only), all real as of 2026-12-01:
+#        binary_sensor.heat_commander_motion      ecobee thermostat motion (HomeKit Device), Family Room
+#        media_player.family_room                 Android TV Remote media player (on/off + app_id)
+#        remote.family_room                       Android TV Remote remote entity (key presses)
+#        media_player.android_tv_192_168_0_133    Android Debug Bridge (shell commands; port 5555)
+#        weather.forecast_home                    Met.no weather
+#      The Cast entity (media_player.googletv6032) is deliberately NOT used: it reads
+#      "off" while the TV is on and playing an app.
 #   4. Developer Tools > YAML > Check Configuration, then restart (new helpers need it).
 #   5. Run script.fresco_load_default_schedule once (it does NOT switch the automation
 #      on), then edit everything from the dashboard card in ../dashboard_fresco.yaml.
@@ -39,6 +39,15 @@ input_boolean:
     # Internal: set when the TV shut off while Gallery was running.
     name: Fresco Gallery was running at shutdown
     icon: mdi:history
+
+input_datetime:
+  # Internal: when the TV last went from on to off/unavailable (set by automation 4).
+  # The Android TV Remote entity can re-report "off" while the TV stays off, which
+  # resets its own last_changed, so the resume check uses this instead.
+  fresco_tv_last_shutdown:
+    name: Fresco TV last shutdown
+    has_date: true
+    has_time: true
 
 input_select:
   fresco_art_method:
@@ -111,7 +120,7 @@ template:
       - name: Fresco showing art
         unique_id: fresco_showing_art
         state: >
-          {% set app = state_attr('media_player.fresco_tv', 'app_id') | default('', true) %}
+          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) %}
           {% set ids = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
           {{ app != '' and app in ids }}
       # The off automation may turn the TV off: art, or sitting on the home screen
@@ -121,7 +130,7 @@ template:
         state: >
           {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
           {{ is_state('binary_sensor.fresco_showing_art', 'on')
-             or state_attr('media_player.fresco_tv', 'app_id') in home }}
+             or state_attr('media_player.family_room', 'app_id') in home }}
   - sensor:
       - name: Fresco sky
         unique_id: fresco_sky
@@ -155,7 +164,10 @@ script:
   # remembers its last row, so the sequence goes to the top row first (Up x4), then
   # down to Backlight (Down x2), then Left x100 to reach 0, then Right x level.
   #
-  # It runs in the background ON THE TV (the ADB command returns at once), so:
+  # It runs in the background ON THE TV. HA's ADB integration kills a plain
+  # `nohup ... &` child when its session closes, and cuts foreground commands off at
+  # about 10 s (both measured on 2026-12-01), so the sequence is launched with a double
+  # fork, `( nohup ... & ); sleep 1`, which survives the session. Because of that:
   #   - a lock directory on the TV makes runs wait for each other (a lock older than
   #     2 minutes is from a killed run and is cleared), and
   #   - the keys are only sent once the TV itself reports the slideshow activity in
@@ -168,20 +180,20 @@ script:
     max: 3
     sequence:
       - condition: template
-        value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.fresco_tv_adb
+          entity_id: media_player.android_tv_192_168_0_133
         data:
           command: >-
             {% set lvl = [[states('sensor.fresco_backlight_level') | int(100), 0] | max, 100] | min %}
-            nohup sh -c 'L=/data/local/tmp/fresco_backlight.lock;
+            (nohup sh -c 'L=/data/local/tmp/fresco_backlight.lock;
             [ -d $L ] && [ -n "$(find $L -maxdepth 0 -mmin +2)" ] && rmdir $L;
             i=0; until mkdir $L 2>/dev/null; do i=$((i+1)); [ $i -ge 30 ] && exit 0; sleep 1; done;
             trap "rmdir $L" EXIT;
             i=0; until dumpsys activity activities | grep -q "topResumedActivity=.*ImagePlayActivity"; do i=$((i+1)); [ $i -ge 15 ] && exit 0; sleep 1; done;
             input keyevent 82; sleep 1.5; input keyevent 19 19 19 19; input keyevent 20 20;
-            input keyevent {{ "21 " * 100 }}{% if lvl > 0 %}; input keyevent {{ "22 " * lvl }}{% endif %}' >/dev/null 2>&1 &
+            input keyevent {{ "21 " * 100 }}{% if lvl > 0 %}; input keyevent {{ "22 " * lvl }}{% endif %}' >/dev/null 2>&1 </dev/null &); sleep 1
       - delay:
           seconds: 10
 
@@ -191,13 +203,10 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # No "Gallery is already open" shortcut: HA can't tell the slideshow from Gallery's
+      # own pages (same app_id), and relaunching Splash always lands on the Gallery
+      # dashboard, so the full sequence below is the reliable path in every case.
       - choose:
-          # Gallery is already in the foreground: don't press Enter into it again.
-          # (If it is on Gallery's own menus rather than the slideshow, the backlight
-          # script's on-TV gate simply skips; nothing is pressed.)
-          - conditions: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
-            sequence:
-              - action: script.fresco_apply_brightness
           - conditions:
               - condition: state
                 entity_id: input_select.fresco_art_method
@@ -205,7 +214,7 @@ script:
             sequence:
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.fresco_tv_adb
+                  entity_id: media_player.android_tv_192_168_0_133
                 data:
                   command: am start -n com.android.systemui/.Somnambulator
           - conditions:
@@ -215,7 +224,7 @@ script:
             sequence:
               - action: remote.send_command
                 target:
-                  entity_id: remote.fresco_tv
+                  entity_id: remote.family_room
                 data:
                   command: BACK
                   num_repeats: 2
@@ -232,31 +241,31 @@ script:
             # screen and open whatever tile is focused.
             sequence:
               - condition: template
-                value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
+                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.fresco_tv_adb
+                  entity_id: media_player.android_tv_192_168_0_133
                 data:
                   command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
-              - wait_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
+              - wait_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
                 timeout: "00:00:20"
                 continue_on_timeout: false
               - delay:
                   seconds: 6
               - condition: template
-                value_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
+                value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
               - action: remote.send_command
                 target:
-                  entity_id: remote.fresco_tv
+                  entity_id: remote.family_room
                 data:
                   command: DPAD_CENTER
               - delay:
                   seconds: 3
               - condition: template
-                value_template: "{{ state_attr('media_player.fresco_tv', 'app_id') == 'com.mk.tv.gallery' }}"
+                value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.mk.tv.gallery' }}"
               - action: remote.send_command
                 target:
-                  entity_id: remote.fresco_tv
+                  entity_id: remote.family_room
                 data:
                   command: DPAD_CENTER
               # The backlight script waits on the TV for the slideshow before pressing keys.
@@ -285,30 +294,31 @@ automation:
       - condition: state
         entity_id: binary_sensor.fresco_auto_on_allowed_now
         state: "on"
-      # The TV must really be off. 'unavailable' (dropped off the network in standby)
-      # only counts if the Cast entity agrees the TV is not in use.
+      # The TV must really be off. 'unavailable' (Android TV Remote dropped off the
+      # network) only counts if ADB agrees the TV is not in use. (Cast is no use here:
+      # it reads "off" while the TV plays an app.)
       - condition: template
         value_template: >
-          {% set tv = states('media_player.fresco_tv') %}
+          {% set tv = states('media_player.family_room') %}
           {{ tv == 'off' or (tv in ['unavailable', 'unknown']
-             and states('media_player.googletv6032') in ['off', 'unavailable', 'unknown']) }}
+             and states('media_player.android_tv_192_168_0_133') in ['off', 'standby', 'unavailable']) }}
     actions:
       # Wake: Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
       # nothing on a TV that is already awake. (Cast turn_on is not used: it can
       # launch the Cast receiver screen.)
       - action: media_player.turn_on
         target:
-          entity_id: media_player.fresco_tv
+          entity_id: media_player.family_room
         continue_on_error: true
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.fresco_tv_adb
+          entity_id: media_player.android_tv_192_168_0_133
         data:
           command: input keyevent 224
         continue_on_error: true
       # Wait for the TV to come up (the Fresco is slow: 2 GB RAM), then settle.
       - wait_template: >
-          {{ states('media_player.fresco_tv') not in ['off', 'unavailable', 'unknown'] }}
+          {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
         timeout: "00:00:45"
         continue_on_timeout: true
       - delay:
@@ -343,7 +353,7 @@ automation:
       - condition: not
         conditions:
           - condition: state
-            entity_id: media_player.fresco_tv
+            entity_id: media_player.family_room
             state:
               - "off"
               - unavailable
@@ -357,17 +367,17 @@ automation:
       - choose:
           - conditions:
               - condition: template
-                value_template: "{{ states('media_player.fresco_tv_adb') not in ['unavailable', 'unknown'] }}"
+                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
             sequence:
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.fresco_tv_adb
+                  entity_id: media_player.android_tv_192_168_0_133
                 data:
                   command: input keyevent 223
         default:
           - action: media_player.turn_off
             target:
-              entity_id: media_player.fresco_tv
+              entity_id: media_player.family_room
 
   # -------------------------------------------------------------------------
   # 3. Apply the backlight whenever the target changes: a block change, a sky-tier
@@ -403,7 +413,7 @@ automation:
     mode: queued
     triggers:
       - trigger: state
-        entity_id: media_player.fresco_tv
+        entity_id: media_player.family_room
         to:
           - "off"
           - unavailable
@@ -414,6 +424,11 @@ automation:
           {{ trigger.from_state is not none
              and trigger.from_state.state not in ['off', 'unavailable', 'unknown'] }}
     actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_tv_last_shutdown
+        data:
+          timestamp: "{{ now().timestamp() }}"
       - action: "input_boolean.turn_{{ 'on' if trigger.from_state.attributes.get('app_id') == 'com.mk.tv.gallery' else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
@@ -428,19 +443,26 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: media_player.fresco_tv
+        entity_id: media_player.family_room
     conditions:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
         state: "on"
-      # A real power-on: from off/unavailable, and the TV had been in that state for
-      # more than 2 minutes. An HA restart (entity briefly unavailable) is not a power-on.
+      # A real power-on, from off/unavailable to on. Either the TV was unavailable for
+      # more than 2 minutes (deep standby), or it was off and the recorded shutdown is
+      # more than 2 minutes old. An HA restart (entity briefly unavailable, no shutdown
+      # recorded) is not a power-on. The "off" state's own last_changed can't be used:
+      # the entity re-reports "off" while the TV stays off (seen 2026-12-01).
       - condition: template
         value_template: >
+          {% set shut = state_attr('input_datetime.fresco_tv_last_shutdown', 'timestamp') %}
           {{ trigger.from_state is not none and trigger.to_state is not none
              and trigger.from_state.state in ['off', 'unavailable']
              and trigger.to_state.state not in ['off', 'unavailable', 'unknown']
-             and (now() - trigger.from_state.last_changed).total_seconds() > 120 }}
+             and ((trigger.from_state.state == 'unavailable'
+                   and (now() - trigger.from_state.last_changed).total_seconds() > 120)
+                  or (trigger.from_state.state == 'off' and shut is number
+                      and now().timestamp() - shut > 120)) }}
       - condition: state
         entity_id: input_boolean.fresco_resume_enabled
         state: "on"
@@ -464,6 +486,6 @@ automation:
       # start_art re-checks before every Enter.
       - condition: template
         value_template: >
-          {{ state_attr('media_player.fresco_tv', 'app_id') in
+          {{ state_attr('media_player.family_room', 'app_id') in
              ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] }}
       - action: script.fresco_start_art

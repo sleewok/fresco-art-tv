@@ -116,3 +116,5 @@ cards:
     tap_action:
       action: perform-action
       perform_action: script.fresco_load_default_schedule
+      confirmation:
+        text: Overwrite all six schedule blocks with the default values?

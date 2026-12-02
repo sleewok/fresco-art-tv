@@ -51,7 +51,7 @@ python -m venv .venv
 1. **ecobee, fast path:** keep the cloud integration. On the thermostat, enable HomeKit pairing and note the code. In HA add **HomeKit Device** and enter it. Pick the entity that flips within seconds of motion (it may be named *motion* or *occupancy*). Use it, not the cloud occupancy sensor.
 2. **TV:** add **Android TV Remote** (pair with the on-screen code) and **Google Cast** for the same TV. Reserve the TV's IP in your router.
 3. **Standby:** enable Network standby / Wake on WLAN if offered. If wake after hours is unreliable, use Ethernet.
-4. **ADB:** Settings > System > About, tap Build 7 times to enable Developer options. This TV offers **Wireless debugging** (pairing code, random port), which HA's **Android Debug Bridge** integration can't pair with. It needs the older ADB connection on port 5555; see PLAN.md Phase 1 for the steps and the reboot risk.
+4. **ADB:** Settings > System > About, tap Build 7 times to enable Developer options. This TV offers **Wireless debugging** (pairing code, random port), which HA's **Android Debug Bridge** integration can't pair with. It needs the older ADB connection on port 5555. Enable it once from a PC that is paired over Wireless debugging (`adb tcpip 5555`). Then add the integration on port 5555, and on the TV tick "Always allow" on the key prompt. On this TV, port 5555 survives a full reboot: the TV re-opens it at boot. In the integration's options, turn screencap off, and set turn_on to `input keyevent 224` and turn_off to `input keyevent 223`.
 5. **Ambient Mode:** set the art source and a 1-minute screensaver delay on the TV.
 6. Run the PC tests below, then install the package (instructions at the top of the YAML).
 

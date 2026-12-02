@@ -242,6 +242,8 @@ AddD '    icon: mdi:calendar-refresh'
 AddD '    tap_action:'
 AddD '      action: perform-action'
 AddD '      perform_action: script.fresco_load_default_schedule'
+AddD '      confirmation:'
+AddD '        text: Overwrite all six schedule blocks with the default values?'
 [System.IO.File]::WriteAllText($dashOut, $d.ToString(), $utf8NoBom)
 
 "Wrote $pkgOut"

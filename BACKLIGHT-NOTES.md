@@ -28,4 +28,12 @@ Full measured curve (slider -> `halVal`, out of 255): 20 -> 61, 30 -> 76, 40 -> 
 - A way to set the slider value without key presses (a binder call into `com.mk.tv.systemserver` or the `vendor.rtk.tv.IAidlRtkTvService` HAL) is unknown. `com.mk.tv.systemserver` exports no backlight receiver, service or provider. Guessing `service call` transaction codes could misconfigure the display, so don't.
 - Whether the slider value persists across relaunching Gallery is untested.
 - Key-press method, **tested over adb on this TV**: Menu, Up x4 (top row), Down x2 (Backlight; rows are Playback Modes, Frame, Backlight, Background Music, ...), Left x100 (to 0), Right x N. Run as `nohup sh -c '...' >/dev/null 2>&1 &` so the command returns in 0.2 s. Verified from the logs: N=35 ended at slider 35, then the same command with N=0 ended at 0. The whole sequence takes about 4-7 s. The slideshow must be in the foreground, and BACK must not be pressed (it ends the slideshow); let the overlay time out. This is what `script.fresco_apply_brightness` sends.
-- Not yet run from Home Assistant, and the `app_id` the script checks (`com.mk.tv.gallery`) is unverified as what HA exposes.
+## Running it from Home Assistant (verified 2026-12-01/02)
+- **HA's Android Debug Bridge integration kills a plain `nohup … &` child when its ADB session closes.** Four launch styles were tested through `androidtv.adb_command`, each writing a marker file. Only the double fork `( nohup sh -c '…' >/dev/null 2>&1 </dev/null & ); sleep 1` survived. `setsid` and `setsid -f` did not.
+- **Foreground commands are cut off at about 10 s**, which is too short for the full key sequence.
+- **Verified from HA with the double fork:**
+  - the slider reaches the scheduled level (35 in block 6);
+  - two queued runs (rain 30, then clear 35) ran strictly one after the other and ended at 35;
+  - with Gallery's art page in front instead of the slideshow, the on-TV check sent no keys at all.
+- **Leaving the slideshow hands the backlight back to the TV's own picture setting.** The log showed `input=70, halVal=18` when BACK left the slideshow. The Gallery slider only applies while the slideshow runs, and each new slideshow start re-applies the slider's stored value.
+- **The slider value survives a Gallery relaunch and a TV reboot.** After a reboot and a fresh start, the next run started from 35.
