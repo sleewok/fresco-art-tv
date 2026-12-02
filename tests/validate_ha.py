@@ -413,7 +413,8 @@ now = at(12, 0)
 for frm, ago, to, shut_ago, want in (
         ("off", 600, "on", 600, "True"),
         ("off", 32, "on", 140, "True"),          # entity re-reported "off" 32 s ago; real shutdown 140 s ago
-        ("off", 600, "on", 60, "False"),         # shut down only 60 s ago
+        ("off", 600, "on", 3, "False"),          # shut down only 3 s ago (a blip)
+        ("off", 600, "on", 8, "True"),           # quick power cycle by hand
         ("off", 600, "on", None, "False"),       # no shutdown ever recorded
         ("unavailable", 3600, "idle", None, "True"),   # wake from deep standby
         ("unavailable", 30, "on", 3600, "False"),      # HA restart, not a power-on

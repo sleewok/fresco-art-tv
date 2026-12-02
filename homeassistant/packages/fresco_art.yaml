@@ -657,7 +657,8 @@ automation:
         state: "on"
       # A real power-on, from off/unavailable to on. Either the TV was unavailable for
       # more than 2 minutes (deep standby), or it was off and the recorded shutdown is
-      # more than 2 minutes old. An HA restart (entity briefly unavailable, no shutdown
+      # more than 6 s old (a 4 s off/on blip was seen 2026-12-02; a quick power cycle by
+      # hand takes about 8 s, so a 2 minute rule blocked it). An HA restart (entity briefly unavailable, no shutdown
       # recorded) is not a power-on. The "off" state's own last_changed can't be used:
       # the entity re-reports "off" while the TV stays off (seen 2026-12-01).
       - condition: template
@@ -669,7 +670,7 @@ automation:
              and ((trigger.from_state.state == 'unavailable'
                    and (now() - trigger.from_state.last_changed).total_seconds() > 120)
                   or (trigger.from_state.state == 'off' and shut is number
-                      and now().timestamp() - shut > 120)) }}
+                      and now().timestamp() - shut > 6)) }}
       - condition: state
         entity_id: input_boolean.fresco_resume_enabled
         state: "on"
