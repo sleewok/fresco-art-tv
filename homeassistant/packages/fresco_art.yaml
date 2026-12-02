@@ -359,7 +359,7 @@ script:
                       data:
                         command: input keyevent 4
                     - delay:
-                        seconds: 3
+                        seconds: 2
                     - action: androidtv.adb_command
                       target:
                         entity_id: media_player.android_tv_192_168_0_133
@@ -369,7 +369,7 @@ script:
                     {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
                     {{ 'DreamActivity' in r or repeat.index >= 3 }}
               - delay:
-                  seconds: 5
+                  seconds: 1
               - action: script.fresco_apply_brightness
           - conditions:
               - condition: state
@@ -687,8 +687,14 @@ automation:
       - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.fresco_resume_pending
+      # Go as soon as the TV reports a screen worth acting on (was a fixed 10 s wait).
+      - wait_template: >
+          {{ state_attr('media_player.family_room', 'app_id') in
+             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+        timeout: "00:00:15"
+        continue_on_timeout: true
       - delay:
-          seconds: 10
+          seconds: 2
       # Act if the TV settled on its home screen or came back into Gallery (usually its
       # art page with Play focused: start_art then needs one Enter). Never over an app
       # someone chose; a missing app_id doesn't count. start_art (takeover off) asks the
