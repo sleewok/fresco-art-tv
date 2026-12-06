@@ -17,7 +17,7 @@ $dashOut = Join-Path $root 'homeassistant\dashboard_fresco.yaml'
 
 # DEFAULTS: n, start mode, fixed time (used when mode is Fixed time), sun offset in minutes,
 # auto-on allowed, backlight for clear / overcast / rain, stay-on minutes.
-# Overcast and rain levels are lower than clear ones: a cloudy or rainy room is darker.
+# Overcast and rain levels are lower than clear ones: a dim room is darker. The "rain" level is the third tier, used when the daytime light sensor reads very dark (a storm).
 # These are starting points; tune them in the room.
 $defaults = @(
     @{ n = 1; mode = 'Sunrise';    time = '07:00:00'; off =   30; allowed = $true;  clear = 85;  over = 65; rain = 50; stay = 15 }
@@ -58,7 +58,7 @@ foreach ($n in 1..$Blocks) {
     Add "  fresco_block${n}_offset: {name: ""Fresco block $n sun offset (min)"", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}"
     Add "  fresco_block${n}_backlight: {name: ""Fresco block $n backlight (clear)"", min: 0, max: 100, step: 1, mode: slider}"
     Add "  fresco_block${n}_backlight_overcast: {name: ""Fresco block $n backlight (overcast)"", min: 0, max: 100, step: 1, mode: slider}"
-    Add "  fresco_block${n}_backlight_rain: {name: ""Fresco block $n backlight (rain)"", min: 0, max: 100, step: 1, mode: slider}"
+    Add "  fresco_block${n}_backlight_rain: {name: ""Fresco block $n backlight (dark / storm)"", min: 0, max: 100, step: 1, mode: slider}"
     Add "  fresco_block${n}_stay_on: {name: ""Fresco block $n stay on (min)"", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}"
 }
 Add ''
@@ -162,9 +162,9 @@ Add '              target:'
 Add '                entity_id: "input_boolean.fresco_block{{ repeat.item.n }}_enabled"'
 Add '      - action: input_number.set_value'
 Add '        target:'
-Add '          entity_id: input_number.fresco_overcast_threshold'
+Add '          entity_id: input_number.fresco_dark_lux'
 Add '        data:'
-Add '          value: 70'
+Add '          value: 30'
 Add '      - action: input_number.set_value'
 Add '        target:'
 Add '          entity_id: input_number.fresco_overcast_lux'
@@ -212,16 +212,14 @@ AddD '        name: Normal backlight (outside art)'
 AddD '      - type: section'
 AddD '        label: Sky'
 AddD '      - entity: input_select.fresco_sky_mode'
-AddD '      - entity: input_number.fresco_overcast_threshold'
 AddD '      - entity: input_number.fresco_overcast_lux'
+AddD '      - entity: input_number.fresco_dark_lux'
 AddD '      - entity: sensor.sonoff_snzb_03pr2_illuminance'
 AddD '        name: Room light now'
 AddD '      - entity: binary_sensor.fresco_room_dim'
 AddD '        name: Room dim (light sensor)'
-AddD '      - entity: binary_sensor.fresco_overcast_detected'
-AddD '        name: Overcast detected'
-AddD '      - entity: binary_sensor.fresco_rain_detected'
-AddD '        name: Rain detected'
+AddD '      - entity: binary_sensor.fresco_room_dark'
+AddD '        name: Room dark (third tier)'
 AddD '      - entity: sensor.fresco_sky'
 AddD '        name: Levels in use'
 AddD '      - type: section'

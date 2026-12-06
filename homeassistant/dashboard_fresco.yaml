@@ -14,16 +14,14 @@ cards:
       - type: section
         label: Sky
       - entity: input_select.fresco_sky_mode
-      - entity: input_number.fresco_overcast_threshold
       - entity: input_number.fresco_overcast_lux
+      - entity: input_number.fresco_dark_lux
       - entity: sensor.sonoff_snzb_03pr2_illuminance
         name: Room light now
       - entity: binary_sensor.fresco_room_dim
         name: Room dim (light sensor)
-      - entity: binary_sensor.fresco_overcast_detected
-        name: Overcast detected
-      - entity: binary_sensor.fresco_rain_detected
-        name: Rain detected
+      - entity: binary_sensor.fresco_room_dark
+        name: Room dark (third tier)
       - entity: sensor.fresco_sky
         name: Levels in use
       - type: section

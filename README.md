@@ -1,6 +1,6 @@
-﻿# Fresco art-TV automation
+# Fresco art-TV automation
 
-Home Assistant turns the onn Fresco on when the ecobee sees motion, starts art, sets brightness by time of day, and turns it off after the room has been empty. See [CHANGES.md](CHANGES.md) for how this differs from the first plan.
+Home Assistant turns the onn Fresco on when the Sonoff SNZB-03PR2 sensor sees motion, starts art, sets brightness by time of day, and turns it off after the room has been empty. See [CHANGES.md](CHANGES.md) for how this differs from the first plan.
 
 ## Layout
 - `homeassistant/packages/fresco_art.yaml`: the hand-written HA package (sky detection, scripts, 5 automations)
@@ -14,17 +14,15 @@ Six time blocks, edited from a dashboard card (`homeassistant/dashboard_fresco.y
 - **Start:** a fixed time, or sunrise / sunset plus or minus an offset in minutes. Sun times come from Home Assistant's home location, so the schedule follows the seasons. "Starts today at" shows the computed time. Sunrise and sunset assume a flat horizon; if a ridge hides the sun earlier, use a negative offset (a light sensor will handle this properly later).
 - **Auto-on allowed:** may motion turn the TV on during this block? A block with this off is your "off hours" (the default block 6, from 23:00).
 - **Backlight, three levels (0-100):** clear, overcast and rain. The level for the current sky tier is applied after the art starts, and again whenever the block, the sky tier or a value changes. It sets the TV's picture backlight (Settings > Picture > Backlight) with a small helper program that runs on the TV: no key presses, nothing on screen, and it works for Gallery and for the screensaver alike. It only acts while art is in front. When art ends, the **normal backlight** (default 70, editable on the dashboard) is put back, because the TV keeps the last value.
-- **Stay on (minutes):** how long the TV stays on after the ecobee reports the room clear. The ecobee itself reports "clear" about 4 minutes after the last motion, so the TV stays on about that much longer. The check runs every minute.
+- **Stay on (minutes):** how long the TV stays on after the sensor reports the room clear. The sensor itself waits a while after the last motion before reporting clear (its "occupied to unoccupied delay" setting, 60 s now), and the TV stays on that much longer. The check runs every minute.
 
-**Sky tiers** come from the weather entity (`weather.forecast_home`, Met.no):
-- **Rain:** any precipitation condition (rain, pouring, storms, snow, hail). It must hold for 5 minutes to switch in and be gone for 20 minutes to switch out.
-- **Overcast:** cloud cover at or above the threshold (default 70%), or a cloudy or fog condition. It switches after 10 minutes in and 15 minutes out.
-- **Clear:** otherwise.
-- **Light sensor mode:** with a Sonoff SNZB-03PR2 (ZHA, `sensor.sonoff_snzb_03pr2_illuminance`), set "Sky detection" to "Light sensor". Daylight below the "Overcast below (lux)" setting for 10 minutes counts as overcast (clear again after 5 minutes above it). It is judged only while the sun is more than 8 degrees up. Rain still comes from the weather, and if the sensor is unavailable the weather decides. Calibrate the lux setting for where the sensor sits: read "Room light now" on a clear and a grey day.
-- "Sky detection" can force any tier, for testing or when the forecast is plainly wrong.
-
-Weather data is forecast-model or nearby-station data, not your house. Expect it to be right about sunny versus grey or rainy days, and often wrong hour to hour with valley fog, ridge clouds and pop-up storms. A light sensor will fix that later.
-
+**Sky tiers** come from the room light sensor, the lux reading of the same Sonoff SNZB-03PR2 (`sensor.sonoff_snzb_03pr2_illuminance`). There is no weather input.
+- **Clear:** daytime light at or above the overcast setting.
+- **Overcast:** daytime light below "Overcast below (lux)". Must hold for 10 minutes to switch in, and be gone for 5 to switch out.
+- **Rain (third tier):** daytime light below "Dark below (lux)" (a storm, heavy cloud), with the same delays. The block settings still call it "dark / storm".
+- Judged only while the sun is more than 8 degrees up. Evening and night are always "clear": the schedule blocks set their own levels. A missing sensor also reads as clear.
+- "Sky detection" can force any tier, for testing.
+- The lux settings depend on where the sensor sits. Read "Room light now" on a clear and on a grey day, and set the two thresholds between the readings. Defaults are 100 and 30 lux, which are guesses.
 To change the number of blocks or their default values, edit the DEFAULTS table in `scripts/New-FrescoBlocks.ps1` and run it. It regenerates `packages/fresco_art_blocks.yaml` and the dashboard card. Don't hand-edit those two files.
 
 Global switches:
@@ -49,7 +47,7 @@ python -m venv .venv
 ```
 
 ## Setup order
-1. **ecobee, fast path:** keep the cloud integration. On the thermostat, enable HomeKit pairing and note the code. In HA add **HomeKit Device** and enter it. Pick the entity that flips within seconds of motion (it may be named *motion* or *occupancy*). Use it, not the cloud occupancy sensor.
+1. **Motion and light sensor:** a Sonoff SNZB-03PR2 on Zigbee. In HA's ZHA integration use Configure > Add device (or call `zha.permit`), hold the sensor's button about 5 seconds, and it joins as `binary_sensor.sonoff_snzb_03pr2` (motion) and `sensor.sonoff_snzb_03pr2_illuminance` (lux). Put it where it sees the doorway and gets natural light.
 2. **TV:** add **Android TV Remote** (pair with the on-screen code) and **Google Cast** for the same TV. Reserve the TV's IP in your router.
 3. **Standby:** enable Network standby / Wake on WLAN if offered. If wake after hours is unreliable, use Ethernet.
 4. **ADB:** Settings > System > About, tap Build 7 times to enable Developer options. This TV offers **Wireless debugging** (pairing code, random port), which HA's **Android Debug Bridge** integration can't pair with. It needs the older ADB connection on port 5555. Enable it once from a PC that is paired over Wireless debugging (`adb tcpip 5555`). Then add the integration on port 5555, and on the TV tick "Always allow" on the key prompt. On this TV, port 5555 survives a full reboot: the TV re-opens it at boot. In the integration's options, turn screencap off, and set turn_on to `input keyevent 224` and turn_off to `input keyevent 223`.
@@ -74,7 +72,7 @@ If the TV uses Wireless debugging (pairing code) instead of Network debugging, p
 The first run asks the TV to accept this PC's key on screen. Gallery discovery saves to `results/`. Run it on the home screen and again while Gallery Mode is showing.
 
 ## Expectations
-Motion reaches HA in roughly 1-5 s, but the Fresco (2 GB RAM) then needs time to wake and settle. Expect tens of seconds, not the 1-2 s of a TV with a built-in presence sensor. Brightness follows the clock, since the TV has no light sensor. The ecobee's own clear delay is about 4 minutes, plus the 15-minute timer.
+Motion reaches HA in roughly 1-5 s, but the Fresco (2 GB RAM) then needs time to wake and settle. Expect tens of seconds, not the 1-2 s of a TV with a built-in presence sensor. Brightness follows the schedule blocks and the room light sensor. The sensor's own clear delay is 60 seconds, plus the stay-on timer.
 
 ## Checklist (record answers here)
 | # | Question | Answer |

@@ -1,4 +1,4 @@
-"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
+﻿"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
 
 Mimics the parts of Home Assistant's template environment the package uses. It is a
 simulation, not Home Assistant: it proves syntax and logic, not integration behaviour.
@@ -198,9 +198,10 @@ def base_store(sunrise, sunset, overrides=None):
         s[f"input_number.fresco_block{n}_backlight_rain"] = State(f"{float(d['level_rain'])}")
         s[f"input_number.fresco_block{n}_stay_on"] = State(f"{float(d['stay_minutes'])}")
         s[f"input_boolean.fresco_block{n}_enabled"] = State("on" if d["allowed"] else "off")
-    s["input_number.fresco_overcast_threshold"] = State("70.0")
     s["input_select.fresco_sky_mode"] = State("Auto")
     s["input_number.fresco_overcast_lux"] = State("100.0")
+    s["input_number.fresco_dark_lux"] = State("30.0")
+    s["sensor.sonoff_snzb_03pr2_illuminance"] = State("500")
     return s
 
 
@@ -208,10 +209,9 @@ def evaluate(store, now):
     for n in range(1, BLOCKS + 1):
         store[f"sensor.fresco_block_{n}_start_today"] = State(render(tmpl(b, "sensor", f"Fresco block {n} start today"), store, now))
     store["sensor.fresco_schedule_block"] = State(render(tmpl(b, "sensor", "Fresco schedule block"), store, now))
-    for nm, eid in (("Fresco rain detected", "binary_sensor.fresco_rain_detected"),
-                    ("Fresco overcast detected", "binary_sensor.fresco_overcast_detected"),
-                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now"),
-                    ("Fresco room dim", "binary_sensor.fresco_room_dim")):
+    for nm, eid in (("Fresco room dim", "binary_sensor.fresco_room_dim"),
+                    ("Fresco room dark", "binary_sensor.fresco_room_dark"),
+                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now")):
         store[eid] = State("on" if render(tmpl(a, "binary_sensor", nm), store, now) == "True" else "off")
     store["sensor.fresco_sky"] = State(render(tmpl(a, "sensor", "Fresco sky"), store, now))
     store["sensor.fresco_backlight_level"] = State(render(tmpl(a, "sensor", "Fresco backlight level"), store, now))
@@ -253,45 +253,33 @@ s = base_store((6, 0), (20, 30), {n: {"mode": "Fixed time", "time": "00:00:00", 
 evaluate(s, at(14, 0))
 check("auto-on allowed", s["binary_sensor.fresco_auto_on_allowed_now"].state, "off")
 
-print("\n3e. Sky tiers and backlight level (block 2 at 12:00: clear 100 / overcast 80 / rain 65)")
-for cond, cov, mode, want_sky, want_lvl in [
-        ("sunny", 10, "Auto", "clear", "100"),
-        ("partlycloudy", 85, "Auto", "overcast", "80"),
-        ("partlycloudy", 40, "Auto", "clear", "100"),
-        ("cloudy", None, "Auto", "overcast", "80"),
-        ("fog", None, "Auto", "overcast", "80"),
-        ("rainy", 100, "Auto", "rain", "65"),
-        ("lightning-rainy", None, "Auto", "rain", "65"),
-        ("snowy", None, "Auto", "rain", "65"),
-        ("sunny", 0, "Always rain", "rain", "65"),
-        ("rainy", 100, "Always clear", "clear", "100")]:
-    s = base_store((6, 0), (20, 30))
-    s["input_select.fresco_sky_mode"] = State(mode)
-    s["weather.forecast_home"] = State(cond, {"cloud_coverage": cov} if cov is not None else {})
-    evaluate(s, at(12, 0))
-    check(f"{cond} cov={cov} mode={mode}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
-s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
-check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
-check("no weather entity at all -> clear", s["sensor.fresco_sky"].state, "clear")
-
-print("\n3e2. Light sensor mode (sensor.sonoff_snzb_03pr2_illuminance; dim below 100 lx while the sun is up)")
+print("\n3e. Sky tiers from the room light sensor, and the backlight level (block 2 at 12:00: clear 100 / overcast 80 / rain 65)")
 LUX = "sensor.sonoff_snzb_03pr2_illuminance"
-for lux, elev, weather, want_sky, want_lvl in [
-        ("400", 40, "sunny", "clear", "100"),
-        ("40", 40, "sunny", "overcast", "80"),        # the sensor beats a sunny forecast
-        ("400", 40, "cloudy", "clear", "100"),        # and a cloudy one
-        ("40", 40, "rainy", "rain", "65"),            # rain still comes from the weather
-        ("0", -20, "sunny", "clear", "100"),          # night is never read as overcast
-        ("40", 5, "sunny", "clear", "100"),           # sun barely up: not judged
-        ("unavailable", 40, "cloudy", "overcast", "80"),   # sensor gone: back to the weather
-        ("unknown", 40, "sunny", "clear", "100")]:
+# dim below 100 lx, dark below 30 lx, judged only with the sun above 8 degrees
+for lux, elev, mode, want_sky, want_lvl in [
+        ("500", 40, "Auto", "clear", "100"),
+        ("100", 40, "Auto", "clear", "100"),        # at the threshold is not below it
+        ("60", 40, "Auto", "overcast", "80"),
+        ("29", 40, "Auto", "rain", "65"),           # very dim: third tier
+        ("0", -20, "Auto", "clear", "100"),         # night is never read as overcast
+        ("40", 5, "Auto", "clear", "100"),          # sun barely up: not judged
+        ("unavailable", 40, "Auto", "clear", "100"),  # sensor gone: clear
+        ("unknown", 40, "Auto", "clear", "100"),
+        ("500", 40, "Always rain", "rain", "65"),
+        ("0", 40, "Always clear", "clear", "100"),
+        ("500", 40, "Always overcast", "overcast", "80")]:
     s = base_store((6, 0), (20, 30))
     s["sun.sun"] = State("above_horizon", {**s["sun.sun"].attributes, "elevation": elev})
-    s["input_select.fresco_sky_mode"] = State("Light sensor")
-    s["weather.forecast_home"] = State(weather, {"cloud_coverage": 100 if weather == "cloudy" else 0})
+    s["input_select.fresco_sky_mode"] = State(mode)
     s[LUX] = State(lux)
-    evaluate(s, at(12, 0))   # room dim is taken as settled: HA's delays are not simulated
-    check(f"lux={lux} sun={elev} {weather}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
+    evaluate(s, at(12, 0))   # the binary sensors are taken as settled: HA's delays are not simulated
+    check(f"lux={lux} sun={elev} mode={mode}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
+sd = [x for x in a["template"][0]["binary_sensor"] if x["name"] in ("Fresco room dim", "Fresco room dark")]
+check("sky sensors delay in 10 min, out 5 min", sorted((x["delay_on"], x["delay_off"]) for x in sd), [("00:10:00", "00:05:00")] * 2)
+check("no weather entity is used", "weather." in yaml.safe_dump(a), False)
+check("motion comes from the Sonoff sensor", "binary_sensor.sonoff_snzb_03pr2" in yaml.safe_dump(a["automation"]) and "heat_commander" not in yaml.safe_dump(a), True)
+s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
+check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
 
 def auto(alias):
     """Find an automation by alias, so reordering the file doesn't break the checks."""
@@ -464,7 +452,7 @@ off_t = find_cond(off["conditions"], "last_changed")
 for motion, mins, want in (("off", 14, "False"), ("off", 15, "True"), ("off", 40, "True"),
                            ("unavailable", 20, "True"),  # HomeKit drop must not keep the TV on
                            ("on", 40, "False")):
-    s = {"binary_sensor.heat_commander_motion": State(motion, last_changed=now - timedelta(minutes=mins)),
+    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)),
          "sensor.fresco_stay_on_minutes": State("15")}
     check(f"motion {motion} for {mins} min", render(off_t, s, now), want)
 check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")

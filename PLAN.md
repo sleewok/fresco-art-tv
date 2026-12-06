@@ -1,10 +1,10 @@
-﻿# Fresco art TV: project plan and status
+# Fresco art TV: project plan and status
 
 Last updated: 2026-12-02 (picture-backlight helper, screensaver mode, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
 The onn Fresco 65" art TV in the family room (model R10G, Android 14) should:
-1. Turn on and show art when someone comes into the room, using the ecobee thermostat's motion sensor across the room.
+1. Turn on and show art when someone comes into the room, using the Sonoff SNZB-03PR2 motion sensor.
 2. Show art from the Fresco's own Gallery app (Art Gallery slideshow).
 3. Set its backlight from a schedule: time of day, sunrise and sunset, and clear / overcast / rain.
 4. Turn off a set time after the room is empty, and only while it is showing art or sitting on the home screen.
@@ -42,11 +42,11 @@ Home Assistant (HA) is the only hub.
 
 | Role | Entity |
 | --- | --- |
-| Motion | `binary_sensor.heat_commander_motion` |
+| Motion | `binary_sensor.sonoff_snzb_03pr2` (ZHA) |
+| Light (lux) | `sensor.sonoff_snzb_03pr2_illuminance` |
 | TV on/off and foreground app | `media_player.family_room` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
 | Key presses | `remote.family_room` |
 | Shell commands, wake/sleep, backlight | `media_player.android_tv_192_168_0_133` (ADB). Its own `off` state is unreliable: it reads "off" on the home screen. It is only used as a fallback signal. |
-| Weather | `weather.forecast_home` (Met.no) |
 | Not used | `media_player.googletv6032` (Cast). It reads "off" while the TV plays an app. |
 
 ## Phases
@@ -83,10 +83,10 @@ Home Assistant (HA) is the only hub.
   - levels per block and sky tier;
   - sun offsets, in case ridges hide the sun early;
   - stay-on minutes;
-  - the overcast threshold.
+  - the two lux thresholds (overcast and dark).
 
 ### Phase 4: later (decided, not started)
-- **Light sensor: set up 2026-12-06.** Sonoff SNZB-03PR2 paired with ZHA; "Light sensor" sky mode added (off until calibrated: the default 100 lx is a guess). To do: place the sensor, read it on a clear and a grey day, set "Overcast below (lux)", then switch sky detection to "Light sensor". The sensor also reports motion, which is not used.
+- **Light sensor and motion: live 2026-12-06.** The Sonoff SNZB-03PR2 (ZHA) replaced the ecobee for motion and the weather for sky tiers. To do: place the sensor, read it on a clear and a grey day, and set "Overcast below" and "Dark below" (defaults 100 and 30 lx are guesses). Not yet seen: a real walk-in waking the TV from this sensor.
 - **Voice overrides (Alexa and Google):**
   - Expose a template light called "Art TV". On wakes the TV and starts Gallery. Off sleeps it and holds off motion. Brightness % sets a backlight override.
   - Also expose an "art automation" switch.
@@ -107,12 +107,12 @@ Home Assistant (HA) is the only hub.
   - A leftover lock directory (`/data/local/tmp/fresco_backlight.lock`) clears itself after 2 min.
 
 ## Decisions made
-- HA only. The ecobee comes in over HomeKit Device for fast local motion.
+- HA only. Motion and light come from one Zigbee sensor (Sonoff SNZB-03PR2, ZHA). The ecobee and the weather are no longer used.
 - Art comes from the native Gallery app. Google Ambient Mode is a fallback method.
 - **Backlight uses the Gallery app's slider, not Android brightness.** The slider overrides the system setting while the slideshow runs. Slider 0 = 20% output and 100 = full output.
-- The schedule has 6 blocks: fixed time, or sunrise / sunset Â± offset. Each block has three sky tiers: clear, overcast and rain.
+- The schedule has 6 blocks: fixed time, or sunrise / sunset Ã‚Â± offset. Each block has three sky tiers: clear, overcast and rain.
 - Overcast and rain levels default lower than clear.
-- Stay-on is set per block and counted from when the sensor stops reporting motion. The ecobee adds about 4 min before it reports clear.
+- Stay-on is set per block and counted from when the sensor stops reporting motion. The sensor waits 60 s (its own setting) before it reports clear.
 - **Wake and sleep:** wake with Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.
 - **Resume also fires after the off timer shut the TV down,** as you asked. Mitigations:
   - It runs only once per shutdown.
@@ -126,7 +126,7 @@ Home Assistant (HA) is the only hub.
 - **The TV's 60-minute sleep timer** may switch art off in an occupied room. Continuous presence doesn't re-trigger motion-on (Phase 3 item).
 - **Wake from overnight deep standby** is unverified until the first morning (Phase 3 item).
 - **The Gallery key sequence assumes the menu order** Playback Modes, Frame, Backlight. A Gallery update could change it. The slideshow check limits the damage to the slideshow's own menu.
-- **Weather data is not local.** Expect hour-to-hour misses until the light sensor arrives.
+- **The lux thresholds are guesses** until the sensor is placed and read on a clear and a grey day. A sensor in a dim spot would read every day as overcast.
 - **Sun-relative blocks can reorder with large offsets.** With the defaults at this latitude they stay in order.
 
 ## Maintenance

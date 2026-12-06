@@ -36,32 +36,32 @@ input_number:
   fresco_block1_offset: {name: "Fresco block 1 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block1_backlight: {name: "Fresco block 1 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block1_backlight_overcast: {name: "Fresco block 1 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block1_backlight_rain: {name: "Fresco block 1 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block1_backlight_rain: {name: "Fresco block 1 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block1_stay_on: {name: "Fresco block 1 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
   fresco_block2_offset: {name: "Fresco block 2 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block2_backlight: {name: "Fresco block 2 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block2_backlight_overcast: {name: "Fresco block 2 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block2_backlight_rain: {name: "Fresco block 2 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block2_backlight_rain: {name: "Fresco block 2 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block2_stay_on: {name: "Fresco block 2 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
   fresco_block3_offset: {name: "Fresco block 3 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block3_backlight: {name: "Fresco block 3 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block3_backlight_overcast: {name: "Fresco block 3 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block3_backlight_rain: {name: "Fresco block 3 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block3_backlight_rain: {name: "Fresco block 3 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block3_stay_on: {name: "Fresco block 3 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
   fresco_block4_offset: {name: "Fresco block 4 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block4_backlight: {name: "Fresco block 4 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block4_backlight_overcast: {name: "Fresco block 4 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block4_backlight_rain: {name: "Fresco block 4 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block4_backlight_rain: {name: "Fresco block 4 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block4_stay_on: {name: "Fresco block 4 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
   fresco_block5_offset: {name: "Fresco block 5 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block5_backlight: {name: "Fresco block 5 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block5_backlight_overcast: {name: "Fresco block 5 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block5_backlight_rain: {name: "Fresco block 5 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block5_backlight_rain: {name: "Fresco block 5 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block5_stay_on: {name: "Fresco block 5 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
   fresco_block6_offset: {name: "Fresco block 6 sun offset (min)", min: -300, max: 300, step: 5, unit_of_measurement: min, mode: box}
   fresco_block6_backlight: {name: "Fresco block 6 backlight (clear)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block6_backlight_overcast: {name: "Fresco block 6 backlight (overcast)", min: 0, max: 100, step: 1, mode: slider}
-  fresco_block6_backlight_rain: {name: "Fresco block 6 backlight (rain)", min: 0, max: 100, step: 1, mode: slider}
+  fresco_block6_backlight_rain: {name: "Fresco block 6 backlight (dark / storm)", min: 0, max: 100, step: 1, mode: slider}
   fresco_block6_stay_on: {name: "Fresco block 6 stay on (min)", min: 1, max: 240, step: 1, unit_of_measurement: min, mode: box}
 
 input_boolean:
@@ -250,9 +250,9 @@ script:
                 entity_id: "input_boolean.fresco_block{{ repeat.item.n }}_enabled"
       - action: input_number.set_value
         target:
-          entity_id: input_number.fresco_overcast_threshold
+          entity_id: input_number.fresco_dark_lux
         data:
-          value: 70
+          value: 30
       - action: input_number.set_value
         target:
           entity_id: input_number.fresco_overcast_lux
