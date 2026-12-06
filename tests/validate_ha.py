@@ -1624,5 +1624,17 @@ check("send-wol and pair scripts have no built-in address (send-wol: mandatory M
       (bool(re.search(r"Mandatory\)\]\[string\]\$Mac", (ROOT / "scripts" / "send-wol.ps1").read_text(encoding="utf-8"))),
        bool(re.search(r"Mandatory\)\]\[string\]\$PairAddress", (ROOT / "scripts" / "Pair-Fresco.ps1").read_text(encoding="utf-8")))), (True, True))
 
+print("\n3v. docs/CONFIG-POINTS.md lists every config point")
+CP = (ROOT / "docs" / "CONFIG-POINTS.md").read_text(encoding="utf-8")
+check("lists the seven placeholders", [v for v in PH.values() if f"`{v}`" not in CP], [])
+check("lists every device-setting helper", [k for k in DEVKEYS + ("fresco_art_app_ids",) if f"input_text.{k}" not in CP], [])
+check("lists the backlight switch, the art method select, the master switch and both defaults scripts",
+      [w for w in ("input_boolean.fresco_backlight_control_disabled", "input_select.fresco_art_method", "input_boolean.fresco_automation_enabled",
+                   "script.fresco_load_defaults", "script.fresco_load_device_defaults") if w not in CP], [])
+check("lists every script under scripts/ that takes a parameter",
+      [f.name for f in (ROOT / "scripts").glob("*.ps1") if f.name != "Common.ps1" and f.name not in CP], [])
+check("the documented defaults match the defaults script (device helpers)",
+      [(k, v) for k, v in {s_["target"]["entity_id"].split(".")[1]: s_["data"]["value"] for s_ in a["script"]["fresco_load_device_defaults"]["sequence"]}.items() if f"`{v}`" not in CP], [])
+
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)
