@@ -1,6 +1,6 @@
 # Power-off / wake notes (2026-12-06)
 
-Investigation only: the automation was not changed. Live sleep/wake tests were NOT run, see "Not yet measured".
+Investigation plus live WoL test (user authorised) and the resulting change (CHANGES.md row 28).
 
 ## What the HA recorder shows (2026-12-01 to 12-06)
 - Remote entity `media_player.family_room`, 851 state changes. When the TV was dark (not `on`) it flapped `off` <-> `unavailable`, with the ADB entity and the Cast entity flapping in lockstep (all three lose the network together). So the TV is not powered down: its network comes and goes.
@@ -19,12 +19,18 @@ Investigation only: the automation was not changed. Live sleep/wake tests were N
 - Other settings seen: `low_power_standby_enabled=1` (Android 14 Low Power Standby, `mIsActive=false` while awake, allowlist includes the Cast uid), `hdmi_control_auto_device_off_enabled=1`, `sleep_timeout=3600000`, `screen_off_timeout=600000`, `wifi_sleep_policy=2`, `wifi_wakeup_enabled=0`. No Android-level "quick start" key found. `persist.sys.boot.reason.history` shows `shutdown,userrequested` and `ro.boot.bootreason=cold,powerkey` for the last boot.
 - HA has no `wake_on_lan`, `rest_command` or `shell_command` loaded; it does have androidtv adb_command.
 
-## Not yet measured (TV was in use)
-At 13:02 the TV was playing YouTube on Sunday with motion `on` since 12:32, so no sleep test was run. A passive logger is running instead: `scripts/standby-probe.ps1` (ping plus ports 5555 / 6466 / 6467 / 8008 / 8009 every 2 s, to a CSV) started 13:04, 6 h, so the next natural sleep will show when each port drops. Still to measure when the room is empty:
-1. SLEEP (223) then probe: time to ping loss / each port loss (expect ping and ports survive ~120 s, then drop).
-2. Once in S2 (after >3 min): `scripts/send-wol.ps1` (broadcast, then unicast if needed) and time to ping, 5555, Remote `on`, launcher; read `wowlan_last_wake_reason`.
-3. Same from S2 with a TCP connect to 8008 (`Test-NetConnection 192.168.0.133 -Port 8008`) as the fallback.
-4. Optional S1-avoidance: `cmd display power-off 0` / `power-on 0` (screen off, SoC awake, ADB stays up) and key 26 vs 223.
+## Live measurements (13:18-13:38, user said "Sleep it now", YouTube was in front, room occupied)
+All times are PC or HA clock times on 2026-12-06. TV was put to sleep with ADB keyevent 223 four times in all (13:18:34, 13:28:02, 13:34:56, plus the test below).
+1. **Sleep, 13:18:34 (key 223):** Remote entity `off` at +5 s (13:18:39), ping and ports 5555/6466/8008/8009 gone by about +16 s (13:18:50), Remote `unavailable` at +26 s (13:19:00), ADB entity `unavailable` at +21 s. HA clients had already been flapping before the key (the PC probe also saw single-packet losses while the TV was awake).
+2. **Standby cycle:** the suspended TV is NOT stably unreachable. With no traffic from us it wakes its network about every 100-120 s for exactly ~60 s (RTC wake: `Energy Mode RTC enabled=1`; PC saw 5555 up 13:30:04-13:31:04 after the 13:28:02 sleep, again 13:36:22-13:37:23). That is why the recorder shows the Remote flapping `off`/`unavailable` and why motion wakes sometimes work. Android stays `Asleep` through these windows.
+3. **Wake on LAN from the gap, PC sender (scripts/measure-wake.ps1, broadcast + unicast, UDP 9):** sent 13:22:00 (24 s into a gap) and 13:23:28 (25 s into a gap, natural gaps are ~100 s): ports 5555/6466/8008/8009 all open **1.4 s** after the packet, both times. `wowlan_last_wake_reason` read 0x21 afterwards (0x0 before sleep). Android stayed `Asleep` after the packet in the first run (mWakefulness=Asleep at 13:22:10): the packet brings the network up, nothing more. (Ping was not recorded in these runs.)
+4. **Full chain through HA (13:31:32, 26 s into a gap):** HA `wake_on_lan.send_magic_packet` at 13:31:31.99; PC saw 5555 up at 13:31:35.2 (+3.2 s); HA Remote entity `off` at 13:31:37.6 (+5.6 s); `media_player.turn_on` (Remote) sent immediately; Remote entity `on` with app_id `com.google.android.apps.tv.dreamx` (screensaver) at 13:31:39.5 (**+7.5 s from the packet**); TV Awake, then home screen. The ADB entity was still `unavailable` in HA for that whole time (the ADB integration reconnects slowly), so the ADB 224 call did nothing: the Remote power-on alone woke the TV. Wake therefore must not depend on ADB.
+5. **Real automation path after the change (13:37:50, TV already in a network window so the WoL script returned at once):** motion_on triggered from the Debug route: TV `on` +0.8 s, art (screensaver) on at +8 s.
+6. **Not run:** the TCP 8008/8010/6465 fallback (WoL worked), key 26 vs 223, `cmd display power-off`.
+7. The TV was left on, on art/screensaver, after the 13:37:50 test. At 13:25:19 an unrelated real motion event had already woken it once through the automation (before WoL existed): from an `off` window.
+
+## Outcome
+WoL works and is implemented: see "Live measurements" and CHANGES.md row 28. Sleep stays ADB 223. Remaining recommendation text below is the original proposal.
 
 ## Recommendation (to be confirmed by the tests above)
 - **Power off: keep ADB SLEEP (223).** It is the only method that gives the deep-standby power saving, and S2 is wake-armed, so deep standby is not the problem; the wake path is. If tests show WoL does not wake S2, fall back to `cmd display power-off 0` (screen off, TV stays reachable) at the cost of idle power.

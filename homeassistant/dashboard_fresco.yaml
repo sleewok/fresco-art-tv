@@ -761,6 +761,10 @@ views:
                 name: Debug - wake TV
                 secondary_info: last-triggered
               - type: simple-entity
+                entity: script.fresco_debug_wol
+                name: Debug - Wake on LAN packet
+                secondary_info: last-triggered
+              - type: simple-entity
                 entity: script.fresco_debug_sleep
                 name: Debug - sleep TV
                 secondary_info: last-triggered
@@ -1268,7 +1272,8 @@ views:
           - type: markdown
             content: >-
               **Wake TV.** ADB WAKEUP (key 224). Does nothing if the TV is already awake or
-              ADB is unavailable. Motion on uses this plus the Remote's power-on.
+              ADB is unavailable. Motion on sends a Wake on LAN packet first, then uses this
+              plus the Remote's power-on.
           - type: tile
             entity: script.fresco_debug_wake
             name: Wake TV (turns the TV on)
@@ -1281,6 +1286,28 @@ views:
               perform_action: script.fresco_debug_wake
               confirmation:
                 text: Wake the TV now?
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Wake on LAN.** Sends ONE magic packet to the TV's Wi-Fi (7c:01:3e:a8:a5:3e).
+              A TV in the suspended standby (the Remote and ADB read "unavailable", from
+              about 2 minutes after sleeping) answers within a few seconds: the Remote goes
+              to "off", but the screen stays dark until Wake TV (or motion on, which sends
+              this packet first). Does nothing to a TV that is on.
+          - type: tile
+            entity: script.fresco_debug_wol
+            name: Wake on LAN packet (brings the network back)
+            icon: mdi:lan-connect
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_wol
+              confirmation:
+                text: Send a Wake on LAN packet to the TV now?
             vertical: false
             grid_options:
               columns: full
@@ -1455,6 +1482,8 @@ views:
                 - script.fresco_debug_show_screen
                 - script.fresco_debug_set_backlight
                 - script.fresco_debug_wake
+                - script.fresco_debug_wol
+                - script.fresco_wol_wake
                 - script.fresco_debug_sleep
                 - script.fresco_debug_home
                 - script.fresco_debug_back

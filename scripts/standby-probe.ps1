@@ -1,5 +1,5 @@
-param([string]$Out, [int]$Seconds = 14400, [string]$Ip = '192.168.0.133')
-$ports = 5555, 6466, 6467, 8008, 8009
+param([string]$Out, [int]$Seconds = 14400, [string]$Ip = '192.168.0.133', [int[]]$Ports = @(5555, 6466, 6467, 8008, 8009))
+$ports = $Ports
 $ping = New-Object System.Net.NetworkInformation.Ping
 "ts,ping_ms,p5555,p6466,p6467,p8008,p8009" | Out-File $Out -Encoding ascii
 $end = (Get-Date).AddSeconds($Seconds)
@@ -28,3 +28,4 @@ while ((Get-Date) -lt $end) {
     $sl = 2000 - ((Get-Date) - $t0).TotalMilliseconds
     if ($sl -gt 0) { Start-Sleep -Milliseconds $sl }
 }
+

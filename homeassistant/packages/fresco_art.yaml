@@ -1069,6 +1069,45 @@ script:
             ttl: 0
 
   # ---------------------------------------------------------------------------
+  # Wake on LAN. After ADB SLEEP the TV (Wi-Fi only) drops into a suspended state about
+  # 2 minutes later, where the Android TV Remote and ADB cannot reach it (the entities read
+  # "unavailable") but its Wi-Fi chip still listens for a magic packet (measured 2026-12-06:
+  # the network is back about 1.5-3 s after the packet, the Remote entity reads "off" about
+  # 5 s after, and the Remote power-on then has the TV on and showing the screensaver
+  # about 7-8 s after the packet). This sends the packet (up to 3 times, 5 s apart) until
+  # the Remote entity answers, then returns; the caller does the real wake (Remote power-on
+  # plus ADB WAKEUP). Needs the Wake on LAN integration (UI config entry, no restart).
+  # An already reachable TV costs one packet and no wait.
+  # ---------------------------------------------------------------------------
+  fresco_wol_wake:
+    alias: Fresco - wake the TV's network (Wake on LAN)
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - repeat:
+          count: 3
+          sequence:
+            - action: wake_on_lan.send_magic_packet
+              data:
+                mac: "7c:01:3e:a8:a5:3e"
+                broadcast_address: "192.168.0.255"
+                broadcast_port: 9
+              continue_on_error: true
+            - wait_template: "{{ states('media_player.family_room') not in ['unavailable', 'unknown'] }}"
+              timeout: "00:00:05"
+              continue_on_timeout: true
+            - if:
+                - condition: template
+                  value_template: "{{ wait.completed }}"
+              then:
+                - stop: the Remote answers
+      - action: logbook.log
+        data:
+          name: Fresco
+          entity_id: script.fresco_wol_wake
+          message: "Wake on LAN: the Remote still did not answer after 3 packets (15 s); the wake goes on anyway"
+
+  # ---------------------------------------------------------------------------
   # Debug scripts (dashboard tab "Debug"). Each is ONE plain TV action, run only by a
   # button press. No automation references them, and nothing here changes how the real
   # scripts and automations behave.
@@ -1135,6 +1174,20 @@ script:
           entity_id: media_player.android_tv_192_168_0_133
         data:
           command: input keyevent 224
+
+  # Wake on LAN: ONE magic packet, nothing else. Brings a suspended TV's network back
+  # (the Remote entity goes from unavailable to off a few seconds later) but does not turn
+  # the screen on; the wake step does that.
+  fresco_debug_wol:
+    alias: Fresco debug - send one Wake on LAN packet
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: wake_on_lan.send_magic_packet
+        data:
+          mac: "7c:01:3e:a8:a5:3e"
+          broadcast_address: "192.168.0.255"
+          broadcast_port: 9
 
   # Sleep: ADB SLEEP (keycode 223), the same key the off automation sends.
   fresco_debug_sleep:
@@ -1259,9 +1312,13 @@ automation:
           - condition: template
             value_template: "{{ tv_was_off }}"
         then:
-          # Wake: Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
+          # Wake: first the network (Wake on LAN: a TV in the suspended standby is
+          # unreachable for the Remote and ADB until its Wi-Fi chip gets a magic packet),
+          # then the Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
           # nothing on a TV that is already awake. (Cast turn_on is not used: it can
           # launch the Cast receiver screen.)
+          - action: script.fresco_wol_wake
+            continue_on_error: true
           - action: media_player.turn_on
             target:
               entity_id: media_player.family_room
@@ -1282,6 +1339,8 @@ automation:
               - condition: template
                 value_template: "{{ not wait.completed }}"
             then:
+              - action: script.fresco_wol_wake
+                continue_on_error: true
               - action: media_player.turn_on
                 target:
                   entity_id: media_player.family_room
