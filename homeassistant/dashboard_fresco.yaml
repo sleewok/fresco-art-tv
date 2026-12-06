@@ -559,12 +559,18 @@ views:
             icon: mdi:television-cog
           - type: markdown
             content: >-
-              For a TV that is not the onn Fresco. An empty box means the built-in default
-              named in its label, so nothing needs setting on the Fresco. Change a box only
-              when this TV differs: its home screen app ids, the TV-input app id and read
-              command, the wake and sleep commands (ADB shell), and the Gallery app package
-              and launch component. Package ids come from the Find-GalleryPackage script or
-              Developer tools > States > the Remote media player's app_id.
+              For a TV that is not the onn Fresco. An empty box falls back to the onn
+              Fresco's value for these eight: home screen app ids, TV-input app id and read
+              command, wake and sleep commands (ADB shell), Gallery app package and launch
+              component, and screensaver package. Two boxes have NO fallback: "Art app ids"
+              (empty means nothing counts as art, so the TV is never seen as showing art:
+              the "Art showing" tile stays off and every check that asks whether art is
+              up fails) and "Custom art app
+              launch command" (empty means the Custom app method starts nothing; only that
+              method uses it). "Load defaults" fills the art app ids with the onn Fresco's
+              list. Change a box only when this TV differs. Package ids come from the
+              Find-GalleryPackage script or Developer tools > States > the Remote media
+              player's app_id.
           - type: entities
             show_header_toggle: false
             entities:

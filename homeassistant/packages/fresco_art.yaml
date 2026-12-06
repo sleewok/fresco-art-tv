@@ -26,9 +26,12 @@
 #
 # B. DEVICE SETTINGS are helpers, not code (dashboard, Status tab, "Device settings"):
 #    home-screen app ids, art app ids, Gallery package and launch component, the TV-input app
-#    id and its read command, the wake and sleep commands. An empty one falls back to the value
-#    this package was built with (the onn Fresco's), so nothing needs setting on that TV.
-#    script.fresco_load_device_defaults writes them out so you can see and edit them.
+#    id and its read command, the wake and sleep commands. An empty one of those falls back to
+#    the value this package was built with (the onn Fresco's), so nothing needs setting on
+#    that TV. Two have NO fallback: fresco_art_app_ids (empty = nothing counts as art) and
+#    fresco_custom_launch_command (empty = the Custom app method starts nothing).
+#    script.fresco_load_device_defaults writes the ones with a fallback out so you can see and
+#    edit them; script.fresco_load_defaults also fills the art app ids.
 #
 # C. BACKLIGHT CONTROL is on by default (as built). It needs a Realtek TV (the helper calls
 #    vendor.rtk.tv). On any other TV switch input_boolean.fresco_backlight_control_disabled ON:
@@ -49,8 +52,9 @@
 #   5. Run script.fresco_load_defaults once (it does NOT switch the automation on), then
 #      edit everything from the dashboard cards in ../dashboard_fresco.yaml.
 #      Edited values persist across restarts (the helpers deliberately have no `initial:`).
-#      Adding the device helpers to an existing install: do nothing (empty means the default)
-#      or run script.fresco_load_device_defaults, which leaves every other setting alone.
+#      Adding the device helpers to an existing install: do nothing (an empty one has a
+#      built-in default, except the art app ids and the custom launch command, which have
+#      none) or run script.fresco_load_device_defaults, which leaves every other setting alone.
 #
 # How it decides:
 #   - Backlight follows the room light: sensor.fresco_lux_smoothed (a running average of
@@ -316,7 +320,8 @@ input_text:
   fresco_art_app_ids:
     name: Fresco art app IDs (comma separated)
     # app_id values the TV reports while art is showing (set by the defaults script;
-    # no `initial:`, so your edits survive restarts). Which app_id the Android TV Remote
+    # no `initial:`, so your edits survive restarts). NO fallback: empty means nothing
+    # counts as art. Which app_id the Android TV Remote
     # entity really reports while art plays is UNVERIFIED: check it in Phase 2.
     max: 255
   fresco_home_app_ids:
@@ -361,8 +366,8 @@ input_text:
     max: 255
   fresco_custom_launch_command:
     name: Fresco custom art launch command (ADB)
-    # Device setting. Used only by the "Custom app" art method: the shell command that opens your art app, for example monkey -p your.package -c android.intent.category.LAUNCHER 1. No default.
-    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    # Device setting. Used only by the "Custom app" art method: the shell command that opens your art app, for example monkey -p your.package -c android.intent.category.LAUNCHER 1. No default: empty means that method starts nothing (and says so in the logbook).
+    # No `initial:` (edits survive restarts). Not written by any defaults script.
     max: 255
 
 template:
