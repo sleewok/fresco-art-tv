@@ -1106,11 +1106,11 @@ check("battery messages follow edited thresholds (low 30, critical 15)",
       ("below 30 %" in texts("battery_low", low="30")["message"], "below 15 %" in texts("battery_critical", batt="9", crit="15")["message"]), (True, True))
 check("silent message follows the edited limit (12 h)", "limit is 12" in texts("silent", limit="12", hours="13.0")["message"], True)
 check("the four messages are all different", len({v["message"] for v in T.values()}), 4)
-check("notification ids are per alert type (battery low and critical share one so critical replaces low)",
+check("notification ids are per alert type (battery critical has its own id, so it cannot linger under battery low)",
       {k: v["notification_id"] for k, v in T.items()},
-      {"offline": "fresco_health_offline", "silent": "fresco_health_silent", "battery_low": "fresco_health_battery", "battery_critical": "fresco_health_battery"})
-check("offline, silent, battery and test/back ids all differ",
-      len({"fresco_health_offline", "fresco_health_silent", "fresco_health_battery", "fresco_health_back", "fresco_health_test"}), 5)
+      {"offline": "fresco_health_offline", "silent": "fresco_health_silent", "battery_low": "fresco_health_battery", "battery_critical": "fresco_health_battery_critical"})
+check("offline, silent, both battery, back and test ids all differ",
+      len({"fresco_health_offline", "fresco_health_silent", "fresco_health_battery", "fresco_health_battery_critical", "fresco_health_back", "fresco_health_test"}), 6)
 call = al["actions"][3]
 check("alert hands everything to the one delivery script", (call["action"], sorted(call["data"])), ("script.fresco_health_notify", ["kind", "message", "notification_id", "title"]))
 
@@ -1184,11 +1184,11 @@ for blk in acts[2:]:
     resets[cond] = ([x["data"]["notification_id"] for x in blk["then"] if x["action"] == "persistent_notification.dismiss"],
                     [(x["target"]["entity_id"], x["data"]["value"]) for x in blk["then"] if x["action"] == "input_number.set_value"],
                     [x.get("continue_on_error") for x in blk["then"] if x["action"] == "persistent_notification.dismiss"])
-check("recovery: each clear dismisses its own notification and resets its own sent time to 0 (critical only resets; low dismisses the shared battery notification)",
+check("recovery: each clear dismisses its own notification and resets its own sent time to 0",
       resets,
       {"{{ offline_clear }}": (["fresco_health_offline"], [("input_number.fresco_health_offline_sent", 0)], [True]),
        "{{ silent_clear }}": (["fresco_health_silent"], [("input_number.fresco_health_silent_sent", 0)], [True]),
-       "{{ crit_clear }}": ([], [("input_number.fresco_health_battery_critical_sent", 0)], []),
+       "{{ crit_clear }}": (["fresco_health_battery_critical"], [("input_number.fresco_health_battery_critical_sent", 0)], [True]),
        "{{ low_clear }}": (["fresco_health_battery"], [("input_number.fresco_health_battery_low_sent", 0)], [True])})
 check("recovery triggers: status change, battery change, 5 minute sweep",
       [(t["trigger"], t.get("entity_id", t.get("minutes"))) for t in rc["triggers"]],

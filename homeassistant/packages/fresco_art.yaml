@@ -1952,7 +1952,9 @@ automation:
       - variables:
           battery_pct: "{{ states('sensor.your_battery_sensor') | float(0) | round(0) | int }}"
           silent_h: "{{ state_attr('sensor.fresco_health_status', 'hours_since_report') | float(0) | round(1) }}"
-          notification_id: "{{ 'fresco_health_battery' if kind.startswith('battery') else 'fresco_health_' ~ kind }}"
+          # One id per alert type. Battery low keeps its original id (fresco_health_battery); critical has its
+          # own, so it never lingers under the low one after the level recovers past the critical limit.
+          notification_id: "{{ 'fresco_health_battery' if kind == 'battery_low' else 'fresco_health_' ~ kind }}"
           title: >-
             {{ {'offline': 'Fresco sensor OFFLINE', 'silent': 'Fresco sensor SILENT',
                 'battery_low': 'Fresco sensor battery low',
@@ -2055,6 +2057,10 @@ automation:
           - condition: template
             value_template: "{{ crit_clear }}"
         then:
+          - action: persistent_notification.dismiss
+            continue_on_error: true
+            data:
+              notification_id: fresco_health_battery_critical
           - action: input_number.set_value
             target:
               entity_id: input_number.fresco_health_battery_critical_sent
