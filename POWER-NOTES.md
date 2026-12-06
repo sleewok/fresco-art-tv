@@ -43,3 +43,13 @@ WoL works and is implemented: see "Live measurements" and CHANGES.md row 28. Sle
 4. Optionally add a Debug-tab button for the WoL send.
 
 > **Status (6 Dec, later):** the Wake-on-LAN wake described here was deployed briefly and then REVERTED at the user's request after the TV developed a panel fault that appeared after waking from sleep. Cause unknown. The package does not use WoL; the app keeps the TV in a higher power state instead. Keep this file as research only.
+
+## Result: Energy mode "Increased" keeps the TV reachable (6 Dec 2026, 14:27 to 14:34)
+The user set Settings > Power > Energy mode from Optimized to **Increased** ("always connected"). One sleep and wake cycle, no Wake-on-LAN:
+- Settings read with Increased already on: `dumpsys com.realtek.power.IEnergyMode/default` showed Stay awake enabled=1, Force suspend enabled=0, RTC enabled=1; ILowPower "Low Power Mode: disabled", S1 to S2 timeout 120 s. (The Optimized values were not recorded this way, so which of these changed is not known.)
+- ADB key 223 at 14:27:07: `mWakefulness=Asleep`, `mCurrentFocus=null` (screen off).
+- Probe every ~1.2 s from the PC for 161 s, then again for 254 s: ping, ADB 5555, Remote 6466 and Cast 8009 were up the whole time (7+ minutes, no drop; under Optimized they dropped by +16 s and the Remote went unavailable at +26 s).
+- ADB key 224 at about 14:34: `Awake` after 0.4 s, launcher in front.
+- Conclusion: with Increased, the sleep key (223) is a safe "off" and the Remote power-on plus key 224 wakes it. Wake-on-LAN is not needed.
+- Not tested: overnight, the HA Remote entity's state while asleep, power draw, key 26 against 223, and a real motion event through the automation.
+- Reminder: the TV showed a panel fault (vertical bars, flicker) on 6 Dec soon after repeated sleep and wake cycles with the Optimized mode and WoL packets. Cause unknown. Keep sleep and wake tests to a minimum.

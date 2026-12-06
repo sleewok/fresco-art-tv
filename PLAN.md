@@ -168,7 +168,7 @@ Scope: every script, automation, template sensor, helper and dashboard card in t
 
 ## Risks and unknowns
 - **The TV's 60-minute sleep timer** may switch art off in an occupied room. Continuous presence doesn't re-trigger motion-on (Phase 3 item).
-- **Wake from overnight deep standby** is unverified until the first morning (Phase 3 item).
+- **Wake from standby depends on the TV's Energy mode being "Increased" (6 Dec 2026).** With "Optimized" the TV suspends 2 minutes after the sleep key and then ignores ADB and the Remote ports, so motion wakes fail (24 of 27 from `unavailable`, recorder 1-6 Dec). Measured with "Increased": after key 223 the TV is `Asleep`, screen off, and ping, ADB 5555 and Remote 6466 stay reachable for 7+ minutes (test ran 14:27 to 14:34, no drop); key 224 woke it to the launcher in 0.4 s. Not yet verified: an overnight sleep, a real motion wake through the automation from `Asleep`, HA's Remote entity state while asleep, and the power draw. The Wake-on-LAN approach was reverted (see POWER-NOTES.md). A panel fault (vertical bars, flicker) appeared on the TV on 6 Dec soon after repeated sleep and wake tests; cause unknown, treated as a possible hardware fault. See POWER-NOTES.md before running more sleep and wake tests.
 - **The Gallery key sequence assumes the menu order** Playback Modes, Frame, Backlight. A Gallery update could change it. The slideshow check limits the damage to the slideshow's own menu.
 - **The lux thresholds are guesses** until the sensor is placed and read on a bright and a dim day. A sensor in a dim spot would keep the backlight low all day.
 
