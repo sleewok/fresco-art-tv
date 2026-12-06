@@ -1,4 +1,4 @@
-﻿# Fresco art-TV automation: Home Assistant package (logic)
+# Fresco art-TV automation: Home Assistant package (logic)
 #
 # Two package files work together:
 #   fresco_art.yaml         this file: sky detection, scripts, automations (hand-written)
@@ -65,9 +65,10 @@ input_select:
   fresco_sky_mode:
     name: Fresco sky detection
     icon: mdi:weather-partly-rainy
-    # Auto uses the weather entity; the others force a tier (testing, or a bad forecast).
+    # Auto uses the weather entity. Light sensor uses the room's illuminance sensor for\n    # clear vs overcast (rain still comes from the weather) and falls back to Auto if the\n    # sensor is unavailable. The Always options force a tier (testing, or a bad forecast).
     options:
       - Auto
+      - Light sensor
       - Always clear
       - Always overcast
       - Always rain
@@ -83,6 +84,16 @@ input_number:
     step: 1
     unit_of_measurement: "%"
     mode: slider
+  fresco_overcast_lux:
+    name: Fresco overcast below (lux, daytime)
+    # Daylight at the sensor below this counts as overcast, in Light sensor mode. Depends on
+    # where the sensor sits, so calibrate it: read the sensor on a clear and on a grey day.
+    # No initial:; the defaults script sets 100 and edits survive restarts.
+    min: 0
+    max: 2000
+    step: 10
+    unit_of_measurement: lx
+    mode: box
   fresco_overcast_threshold:
     name: Fresco overcast cloud cover threshold
     min: 10
@@ -127,6 +138,18 @@ template:
           {% set cov = state_attr(w, 'cloud_coverage') %}
           {% set thr = states('input_number.fresco_overcast_threshold') | float(70) %}
           {{ states(w) in ['cloudy', 'fog'] or (cov is number and cov >= thr) }}
+      # Light sensor mode: the room is darker than daylight should leave it. Only judged with
+      # the sun well up, so evening and night never read as overcast. The delays stop a shadow,
+      # a lamp or a door from flipping the tier.
+      - name: Fresco room dim
+        unique_id: fresco_room_dim
+        icon: mdi:brightness-6
+        delay_on: "00:10:00"
+        delay_off: "00:05:00"
+        state: >
+          {% set lux = states('sensor.sonoff_snzb_03pr2_illuminance') %}
+          {% set up = state_attr('sun.sun', 'elevation') | float(0) > 8 %}
+          {{ up and lux | is_number and lux | float(0) < states('input_number.fresco_overcast_lux') | float(0) }}
       - name: Fresco auto-on allowed now
         unique_id: fresco_auto_on_allowed
         state: >
@@ -157,6 +180,7 @@ template:
           {% elif mode == 'Always overcast' %}overcast
           {% elif mode == 'Always rain' %}rain
           {% elif is_state('binary_sensor.fresco_rain_detected', 'on') %}rain
+          {% elif mode == 'Light sensor' and states('sensor.sonoff_snzb_03pr2_illuminance') | is_number %}{{ 'overcast' if is_state('binary_sensor.fresco_room_dim', 'on') else 'clear' }}
           {% elif is_state('binary_sensor.fresco_overcast_detected', 'on') %}overcast
           {% else %}clear
           {% endif %}

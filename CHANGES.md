@@ -36,3 +36,5 @@ Not changed (as specified, apart from the rows above): brightness table 255/170/
 Still unproven (by design, test on the real TV): ADB brightness moving the backlight, native Gallery package name, the media player's real states and `app_id` values, wake after several hours off.
 
 | 19 | Launch method was an input_select with ids gallery_native / ambient_adb / ambient_back | The selector is named "Fresco art app" with two options, "Gallery app" (default) and "Screensaver"; ambient_adb is removed | The user wanted a plain choice of which app shows the art. Reload input helpers (or restart) after deploying: a stored old value falls back to the first option, Gallery app |
+
+| 20 | Sky tier from the weather only | New "Light sensor" sky mode: the SNZB-03PR2's illuminance decides clear vs overcast (daytime only, with delays); rain still from the weather; weather is the fallback if the sensor is unavailable | The user bought a light sensor. Left on Auto until the lux threshold is calibrated for where the sensor sits |

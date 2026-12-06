@@ -253,6 +253,11 @@ script:
           entity_id: input_number.fresco_overcast_threshold
         data:
           value: 70
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_overcast_lux
+        data:
+          value: 100
       - action: input_select.select_option
         target:
           entity_id: input_select.fresco_sky_mode

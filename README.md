@@ -20,6 +20,7 @@ Six time blocks, edited from a dashboard card (`homeassistant/dashboard_fresco.y
 - **Rain:** any precipitation condition (rain, pouring, storms, snow, hail). It must hold for 5 minutes to switch in and be gone for 20 minutes to switch out.
 - **Overcast:** cloud cover at or above the threshold (default 70%), or a cloudy or fog condition. It switches after 10 minutes in and 15 minutes out.
 - **Clear:** otherwise.
+- **Light sensor mode:** with a Sonoff SNZB-03PR2 (ZHA, `sensor.sonoff_snzb_03pr2_illuminance`), set "Sky detection" to "Light sensor". Daylight below the "Overcast below (lux)" setting for 10 minutes counts as overcast (clear again after 5 minutes above it). It is judged only while the sun is more than 8 degrees up. Rain still comes from the weather, and if the sensor is unavailable the weather decides. Calibrate the lux setting for where the sensor sits: read "Room light now" on a clear and a grey day.
 - "Sky detection" can force any tier, for testing or when the forecast is plainly wrong.
 
 Weather data is forecast-model or nearby-station data, not your house. Expect it to be right about sunny versus grey or rainy days, and often wrong hour to hour with valley fog, ridge clouds and pop-up storms. A light sensor will fix that later.

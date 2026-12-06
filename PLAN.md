@@ -86,7 +86,7 @@ Home Assistant (HA) is the only hub.
   - the overcast threshold.
 
 ### Phase 4: later (decided, not started)
-- **Light sensor:** a Zigbee illuminance sensor, to replace or refine the weather-based sky tiers and handle terrain shading.
+- **Light sensor: set up 2026-12-06.** Sonoff SNZB-03PR2 paired with ZHA; "Light sensor" sky mode added (off until calibrated: the default 100 lx is a guess). To do: place the sensor, read it on a clear and a grey day, set "Overcast below (lux)", then switch sky detection to "Light sensor". The sensor also reports motion, which is not used.
 - **Voice overrides (Alexa and Google):**
   - Expose a template light called "Art TV". On wakes the TV and starts Gallery. Off sleeps it and holds off motion. Brightness % sets a backlight override.
   - Also expose an "art automation" switch.

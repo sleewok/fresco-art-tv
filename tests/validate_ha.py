@@ -1,4 +1,4 @@
-﻿"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
+"""Offline checks for the Fresco HA package: YAML parse, template compile, logic simulation.
 
 Mimics the parts of Home Assistant's template environment the package uses. It is a
 simulation, not Home Assistant: it proves syntax and logic, not integration behaviour.
@@ -92,6 +92,15 @@ def _ha_bool(value, default=False):
     return default
 
 
+def _is_number(x):
+    try:
+        float(x)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+env.filters["is_number"] = _is_number  # HA filter
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
 
 
@@ -178,7 +187,7 @@ BLOCKS = len(DEFAULTS)
 
 
 def base_store(sunrise, sunset, overrides=None):
-    s = {"sun.sun": State("above_horizon", {"next_rising": iso(*sunrise), "next_setting": iso(*sunset)})}
+    s = {"sun.sun": State("above_horizon", {"next_rising": iso(*sunrise), "next_setting": iso(*sunset), "elevation": 40})}
     for n, d in DEFAULTS.items():
         d = {**d, **(overrides or {}).get(n, {})}
         s[f"input_select.fresco_block{n}_start_mode"] = State(d["mode"])
@@ -191,6 +200,7 @@ def base_store(sunrise, sunset, overrides=None):
         s[f"input_boolean.fresco_block{n}_enabled"] = State("on" if d["allowed"] else "off")
     s["input_number.fresco_overcast_threshold"] = State("70.0")
     s["input_select.fresco_sky_mode"] = State("Auto")
+    s["input_number.fresco_overcast_lux"] = State("100.0")
     return s
 
 
@@ -200,7 +210,8 @@ def evaluate(store, now):
     store["sensor.fresco_schedule_block"] = State(render(tmpl(b, "sensor", "Fresco schedule block"), store, now))
     for nm, eid in (("Fresco rain detected", "binary_sensor.fresco_rain_detected"),
                     ("Fresco overcast detected", "binary_sensor.fresco_overcast_detected"),
-                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now")):
+                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now"),
+                    ("Fresco room dim", "binary_sensor.fresco_room_dim")):
         store[eid] = State("on" if render(tmpl(a, "binary_sensor", nm), store, now) == "True" else "off")
     store["sensor.fresco_sky"] = State(render(tmpl(a, "sensor", "Fresco sky"), store, now))
     store["sensor.fresco_backlight_level"] = State(render(tmpl(a, "sensor", "Fresco backlight level"), store, now))
@@ -262,6 +273,25 @@ for cond, cov, mode, want_sky, want_lvl in [
 s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
 check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
 check("no weather entity at all -> clear", s["sensor.fresco_sky"].state, "clear")
+
+print("\n3e2. Light sensor mode (sensor.sonoff_snzb_03pr2_illuminance; dim below 100 lx while the sun is up)")
+LUX = "sensor.sonoff_snzb_03pr2_illuminance"
+for lux, elev, weather, want_sky, want_lvl in [
+        ("400", 40, "sunny", "clear", "100"),
+        ("40", 40, "sunny", "overcast", "80"),        # the sensor beats a sunny forecast
+        ("400", 40, "cloudy", "clear", "100"),        # and a cloudy one
+        ("40", 40, "rainy", "rain", "65"),            # rain still comes from the weather
+        ("0", -20, "sunny", "clear", "100"),          # night is never read as overcast
+        ("40", 5, "sunny", "clear", "100"),           # sun barely up: not judged
+        ("unavailable", 40, "cloudy", "overcast", "80"),   # sensor gone: back to the weather
+        ("unknown", 40, "sunny", "clear", "100")]:
+    s = base_store((6, 0), (20, 30))
+    s["sun.sun"] = State("above_horizon", {**s["sun.sun"].attributes, "elevation": elev})
+    s["input_select.fresco_sky_mode"] = State("Light sensor")
+    s["weather.forecast_home"] = State(weather, {"cloud_coverage": 100 if weather == "cloudy" else 0})
+    s[LUX] = State(lux)
+    evaluate(s, at(12, 0))   # room dim is taken as settled: HA's delays are not simulated
+    check(f"lux={lux} sun={elev} {weather}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
 
 def auto(alias):
     """Find an automation by alias, so reordering the file doesn't break the checks."""
