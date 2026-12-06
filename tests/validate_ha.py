@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-ROOT = Path(sys.argv[1])
+ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
 PKG = ROOT / "homeassistant" / "packages"
 FILES = [PKG / "fresco_art.yaml", ROOT / "homeassistant" / "dashboard_fresco.yaml"]
 TZ = timezone(timedelta(hours=-5))  # fixed local offset for the simulation
@@ -181,7 +181,7 @@ def at(h, m):
 a = docs["fresco_art.yaml"]
 ART_RAW = (PKG / "fresco_art.yaml").read_text(encoding="utf-8")
 DASH_RAW = (ROOT / "homeassistant" / "dashboard_fresco.yaml").read_text(encoding="utf-8")
-LUX = "sensor.sonoff_snzb_03pr2_illuminance"
+LUX = "sensor.your_lux_sensor"
 
 print("\n3a. Quiet windows: auto-on allowed (window 1 = 23:00-07:00 enabled, window 2 = 13:00-15:00 disabled)")
 allowed_t = tmpl(a, "binary_sensor", "Fresco auto-on allowed now")
@@ -282,7 +282,7 @@ check("helpers missing -> defaults still work", render(lvl_t, {"sensor.fresco_lu
 check("level sensor uses the smoothed lux, not the raw sensor", LUX in lvl_t, False)
 check("night follows lux too: no sun entity used", "sun." in ART_RAW, False)
 check("no weather entity is used", "weather." in ART_RAW, False)
-check("motion comes from the Sonoff sensor", "binary_sensor.sonoff_snzb_03pr2" in yaml.safe_dump(a["automation"]) and "heat_commander" not in yaml.safe_dump(a), True)
+check("motion comes from the configured motion placeholder", "binary_sensor.your_motion_sensor" in yaml.safe_dump(a["automation"]), True)
 print("  sample curve:", {v: level(str(v)) for v in (0, 5, 10, 20, 30, 70, 100, 300, 500, 800)})
 
 print("\n3d. Helpers")
@@ -338,7 +338,7 @@ check("dex checksum and signature are consistent",
       (zlib.adler32(dex[12:]) & 0xffffffff == int.from_bytes(dex[8:12], "little"), hashlib.sha1(dex[32:]).digest() == dex[12:32]), (True, True))
 check("art gate is a top-level condition (not inside an if block)", any("DreamActivity" in yaml.safe_dump(x["if"]) for x in sp["sequence"] if x.get("if")), False)
 gate_cond = next(x for x in sp["sequence"] if x.get("condition") == "template" and "DreamActivity" in x["value_template"])["value_template"]
-ADBE = "media_player.android_tv_192_168_0_133"
+ADBE = "media_player.your_tv_adb_player"
 RESP = lambda act: State("idle", {"adb_response": f"    topResumedActivity=ActivityRecord{{e3 u0 {act} t1}}"})
 for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
                   ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "True"),
@@ -457,7 +457,7 @@ gal = next(c for c in gal if "Gallery app" in yaml.safe_dump(c["conditions"]))
 rep = next(x for x in gal["sequence"] if "repeat" in x)["repeat"]
 screen_t = next(x for x in rep["sequence"] if "variables" in x)["variables"]["screen"]
 until_t = rep["until"]
-adb = "media_player.android_tv_192_168_0_133"
+adb = "media_player.your_tv_adb_player"
 R = lambda act: f"    topResumedActivity=ActivityRecord{{e354afd u0 {act} t147}}"
 cases = {
     "com.mk.tv.gallery/.ui.ImagePlayActivity": "slideshow",
@@ -544,7 +544,7 @@ home = res_if["if"][0]["value_template"]
 for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "True"),  # back in Gallery: one Enter
                   ("com.netflix.ninja", "False"), ("com.realtek.tv", "False"), (None, "False")):
     # the `if` is true when the resume must give up
-    check(f"resume acts when {app} is in front", "False" if render(home, {"media_player.family_room": State("on", {"app_id": app} if app else {})}, now) == "True" else "True", want)
+    check(f"resume acts when {app} is in front", "False" if render(home, {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {})}, now) == "True" else "True", want)
 check("resume that gives up logs why and stops the run", ([x.get("action") for x in res_if["then"] if "action" in x], any("stop" in x for x in res_if["then"])), (["logbook.log"], True))
 
 print("\n3h. Off automation reads the stay-on helper directly (15 min here)")
@@ -553,12 +553,12 @@ off_t = find_cond(off["conditions"], "last_changed")
 for motion, mins, want in (("off", 14, "False"), ("off", 15, "True"), ("off", 40, "True"),
                            ("unavailable", 20, "True"),  # HomeKit drop must not keep the TV on
                            ("on", 40, "False")):
-    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)),
+    s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)),
          "input_number.fresco_stay_on": State("15")}
     check(f"motion {motion} for {mins} min", render(off_t, s, now), want)
 for stay, mins, motion, want in (("30", 20, "off", "False"), ("30", 31, "off", "True"), ("1", 2, "off", "True"), ("240", 200, "off", "False"),
                                  ("unavailable", 14, "off", "False"), ("unavailable", 15, "off", "True")):  # unset helper -> 15
-    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
+    s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
     check(f"stay-on {stay}, motion {motion} for {mins} min", render(off_t, s, now), want)
 check("off reads input_number.fresco_stay_on", "input_number.fresco_stay_on" in off_t, True)
 check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")
@@ -571,7 +571,7 @@ for app, lst, want_art, want_elig in (("com.mk.tv.gallery", ids, "True", "True")
                                       ("com.netflix.ninja", ids, "False", "False"),
                                       (None, ids + ",", "False", "False"),     # trailing comma + no app_id
                                       (None, "", "False", "False")):          # empty list + no app_id
-    s = {"media_player.family_room": State("on", {"app_id": app} if app else {}), "input_text.fresco_art_app_ids": State(lst)}
+    s = {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {}), "input_text.fresco_art_app_ids": State(lst)}
     got_art = render(art_t, s, now)
     s["binary_sensor.fresco_showing_art"] = State("on" if got_art == "True" else "off")
     check(f"app={app} list={'(empty)' if not lst else '...' + lst[-12:]}", (got_art, render(elig_t, s, now)), (want_art, want_elig))
@@ -579,7 +579,7 @@ for app, lst, want_art, want_elig in (("com.mk.tv.gallery", ids, "True", "True")
 print("\n3k. Motion-on: 'TV is off' condition and trigger")
 mon = auto("Fresco - Motion On")
 check("trigger ignores unavailable -> on", sorted(mon["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
-tv_off = find_cond(mon["conditions"], "media_player.android_tv_192_168_0_133")
+tv_off = find_cond(mon["conditions"], "media_player.your_tv_adb_player")
 TKO = lambda h1="off", h2="off", h3="off", oth="off", apps="off": {
     "input_boolean.fresco_takeover_hdmi1": State(h1), "input_boolean.fresco_takeover_hdmi2": State(h2), "input_boolean.fresco_takeover_hdmi3": State(h3),
     "input_boolean.fresco_takeover_other_input": State(oth), "input_boolean.fresco_takeover_apps": State(apps),
@@ -587,7 +587,7 @@ TKO = lambda h1="off", h2="off", h3="off", oth="off", apps="off": {
 for tv, adb, want in (("off", "playing", "True"), ("unavailable", "playing", "False"), ("unavailable", "paused", "False"),
                       ("unknown", "off", "True"), ("unavailable", "standby", "True"),
                       ("on", "off", "False"), ("unavailable", "unavailable", "True")):
-    s_ = {"media_player.family_room": State(tv), "media_player.android_tv_192_168_0_133": State(adb), **TKO(h1="on", h2="on", h3="on", oth="on", apps="on")}
+    s_ = {"media_player.your_tv_remote_player": State(tv), "media_player.your_tv_adb_player": State(adb), **TKO(h1="on", h2="on", h3="on", oth="on", apps="on")}
     check(f"tv={tv} adb={adb} (TV with no app_id and all switches on)", render(tv_off, s_, now), want)
 # TV already on: only an input / app whose switch is on, never home or art
 for app, sw, want in (("com.realtek.tv", dict(h2="on"), "True"), ("com.realtek.tv", dict(), "False"), ("com.realtek.tv", dict(apps="on"), "False"),
@@ -596,11 +596,11 @@ for app, sw, want in (("com.realtek.tv", dict(h2="on"), "True"), ("com.realtek.t
                       ("com.google.android.apps.tv.launcherx", dict(h1="on", h2="on", h3="on", oth="on", apps="on"), "False"),
                       ("com.mk.tv.gallery", dict(h1="on", h2="on", h3="on", oth="on", apps="on"), "False"),
                       ("com.google.android.apps.tv.dreamx", dict(apps="on"), "False"), (None, dict(apps="on", h1="on"), "False")):
-    s_ = {"media_player.family_room": State("on", {"app_id": app} if app else {}), "media_player.android_tv_192_168_0_133": State("playing"), **TKO(**sw)}
+    s_ = {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {}), "media_player.your_tv_adb_player": State("playing"), **TKO(**sw)}
     check(f"TV on, app_id={app}, switches {sw or 'all off'}", render(tv_off, s_, now), want)
-check("Cast entity not used anywhere", "googletv6032" in yaml.safe_dump(a), False)
-check("brightness automation ignores restart", sorted(auto("Fresco - Apply Lux-Driven Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
-check("brightness automation ignores going unavailable too (template reload)", sorted(auto("Fresco - Apply Lux-Driven Backlight")["triggers"][0].get("not_to", [])), ["unavailable", "unknown"])
+check("Cast entity not used anywhere", "media_player.cast" in yaml.safe_dump(a), False)
+check("brightness automation ignores restart", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
+check("brightness automation ignores going unavailable too (template reload)", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_to", [])), ["unavailable", "unknown"])
 
 print("\n3i. Load-defaults script: render every action, check the values, never touch the master switch")
 ld = a["script"]["fresco_load_defaults"]["sequence"]
@@ -648,7 +648,7 @@ check("defaults script leaves the manual slider alone", "fresco_manual_backlight
 print("\n3m. Removed entities are gone")
 REMOVED = ["fresco_block", "fresco_sky", "fresco_room_dim", "fresco_room_dark", "fresco_overcast_lux", "fresco_dark_lux",
            "fresco_schedule_block", "fresco_stay_on_minutes", "fresco_load_default_schedule", "load default schedule",
-           "scheduled backlight", "start_today", "sky detection", "New-FrescoBlocks", "fresco_art_blocks"]
+           "start_today", "sky detection", "New-FrescoBlocks", "fresco_art_blocks"]
 for nm, raw in (("fresco_art.yaml", ART_RAW), ("dashboard_fresco.yaml", DASH_RAW)):
     check(f"{nm}: no removed entity or alias", [r for r in REMOVED if r.lower() in raw.lower()], [])
 check("blocks file and generator are deleted", [p for p in ("homeassistant/packages/fresco_art_blocks.yaml", "scripts/New-FrescoBlocks.ps1") if (ROOT / p).exists()], [])
@@ -668,10 +668,6 @@ for g in a["template"]:
     for kind in ("sensor", "binary_sensor"):
         known |= {f"{kind}.{slug(e['name'])}" for e in g.get(kind, [])}
 known |= {f"automation.{slug(x['alias'])}" for x in a["automation"]}
-# The apply automation was created under an older alias ("Apply Scheduled Backlight"), so its
-# live entity id is still automation.fresco_apply_scheduled_backlight (the entity id does not
-# follow later alias changes). The Debug tab uses the live id.
-known.add("automation.fresco_apply_scheduled_backlight")
 
 
 def dash_entities(o):
@@ -694,7 +690,7 @@ def dash_entities(o):
 
 
 used = sorted(set(dash_entities(docs["dashboard_fresco.yaml"])))
-EXTERNAL = ("sensor.sonoff_", "binary_sensor.sonoff_", "media_player.family_room", "script.turn_on", "automation.trigger")
+EXTERNAL = ("sensor.your_", "binary_sensor.your_", "media_player.your_", "remote.your_", "notify.your_", "script.turn_on", "automation.trigger")
 missing = [e for e in used if e not in known and not e.startswith(EXTERNAL)]
 check("dashboard entities all exist in the package (or are allowed externals)", missing, [])
 print(f"  dashboard references {len(used)} entities")
@@ -742,7 +738,7 @@ check("debug helpers present, ids prefixed fresco_debug_ (level 0-100, screen te
       (a["input_number"]["fresco_debug_level"]["min"], a["input_number"]["fresco_debug_level"]["max"], a["input_text"]["fresco_debug_screen"]["max"]), (0, 100, 255))
 # Every template in every debug script renders without error.
 dstore = {ADBE: State("idle", {"adb_response": R("com.mk.tv.gallery/.ui.ImagePlayActivity")}), "input_number.fresco_debug_level": State("40.0"),
-          "media_player.family_room": State("on", {"app_id": "com.mk.tv.gallery"})}
+          "media_player.your_tv_remote_player": State("on", {"app_id": "com.mk.tv.gallery"})}
 rendered = 0
 bad_t = []
 for name, scr in DSCR.items():
@@ -866,7 +862,7 @@ check("live panel: every script and automation row shows last-triggered",
       sorted(e["entity"] for e in rows if e.get("secondary_info") != "last-triggered" and e["entity"].split(".")[0] in ("script", "automation")), [])
 check("live panel lists all scripts and automations", sorted((SCRIPTS_ON_TAB | set(AUTOS)) - {e["entity"] for e in rows}), [])
 check("live panel shows TV, motion, lux, smoothed lux, target, auto-on, showing art, overridden, resume pending, TV backlight slider",
-      sorted({"media_player.family_room", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_illuminance", "sensor.fresco_lux_smoothed", "sensor.fresco_backlight_level",
+      sorted({"media_player.your_tv_remote_player", "binary_sensor.your_motion_sensor", "sensor.your_lux_sensor", "sensor.fresco_lux_smoothed", "sensor.fresco_backlight_level",
               "binary_sensor.fresco_auto_on_allowed_now", "binary_sensor.fresco_showing_art", "input_boolean.fresco_backlight_overridden",
               "input_boolean.fresco_resume_pending", "input_number.fresco_manual_backlight", "sensor.fresco_current_input"} - {e["entity"] for e in rows}), [])
 check("live panel shows the detected input with its takeover and source attributes",
@@ -898,7 +894,7 @@ print("\n3p. Sensor health: status sensor, alert triggers, reminders, messages, 
 import ast
 
 HNOW = at(12, 0)
-LUXE, MOT, BAT = "sensor.sonoff_snzb_03pr2_illuminance", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_battery"
+LUXE, MOT, BAT = "sensor.your_lux_sensor", "binary_sensor.your_motion_sensor", "sensor.your_battery_sensor"
 HSTAT = "sensor.fresco_health_status"
 status_ent = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco health status")
 st_t = status_ent["state"]
@@ -1080,7 +1076,7 @@ check("message templates render with no error and nothing is left unrendered",
 check("titles", {k: v["title"] for k, v in T.items()},
       {"offline": "Fresco sensor OFFLINE", "silent": "Fresco sensor SILENT", "battery_low": "Fresco sensor battery low", "battery_critical": "Fresco sensor battery CRITICAL"})
 check("offline message says what is affected and what to do",
-      all(w in T["offline"]["message"] for w in ("over 10 minutes", "TV will not wake", "backlight", "Check the sensor's battery", "ZHA")), True)
+      all(w in T["offline"]["message"] for w in ("over 10 minutes", "TV will not wake", "backlight", "Check the sensor's battery", "binary_sensor.your_motion_sensor")), True)
 check("silent message: hours, limit, what is affected, what to do",
       all(w in T["silent"]["message"] for w in ("7.2 hours", "limit is 6", "still shows as available", "TV may not wake", "Press the sensor's button")), True)
 check("battery low message: level, limit, what to do", all(w in T["battery_low"]["message"] for w in ("at 18 %", "below 20 %", "Replace the battery soon")), True)
@@ -1104,8 +1100,8 @@ nseq = nt["sequence"]
 pn = [x for x in nseq if x.get("action") == "persistent_notification.create"]
 push = [x for x in nseq if str(x.get("action", "")).startswith("notify.")]
 check("delivery: one persistent notification and one push", (len(pn), len(push)), (1, 1))
-check("delivery: push goes through notify.mobile_app_pixel_9a with continue_on_error", [(x["action"], x.get("continue_on_error")) for x in push],
-      [("notify.mobile_app_pixel_9a", True)])
+check("delivery: push goes through notify.your_phone_notify with continue_on_error", [(x["action"], x.get("continue_on_error")) for x in push],
+      [("notify.your_phone_notify", True)])
 check("delivery: the persistent notification is created before the push", nseq.index(pn[0]) < nseq.index(push[0]), True)
 check("delivery: the persistent notification does not use continue_on_error (it is the one that must work)", "continue_on_error" in pn[0], False)
 check("delivery: persistent notification id comes from notification_id; the push tag is the same id (a repeat replaces)",
@@ -1237,7 +1233,7 @@ check("dashboard: every health entity shown exists (also covered by the all-enti
 
 print("\n3q. Input handling: detection, per-input takeover, motion gate, audit fixes")
 CUR = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco current input")
-TV, DET = "media_player.family_room", "input_text.fresco_input_source"
+TV, DET = "media_player.your_tv_remote_player", "input_text.fresco_input_source"
 
 
 def cur_store(tv="on", app="com.realtek.tv", src="HDMI2", **sw):
@@ -1281,7 +1277,7 @@ check("current input with no helper states at all", render(CUR["state"], {TV: St
 check("current input with no TV entity at all", render(CUR["state"], {}, now), "Off")
 check("current input source attribute and app_id render", (render(CUR["attributes"]["source"], cur_store(), now), render(CUR["attributes"]["app_id"], cur_store(), now)),
       ("HDMI2", "com.realtek.tv"))
-check("current input never reads the ADB entity (its app_id reads 'Window}' on an HDMI input)", "android_tv_192_168_0_133" in yaml.safe_dump(CUR), False)
+check("current input never reads the ADB entity (its app_id reads 'Window}' on an HDMI input)", "your_tv_adb_player" in yaml.safe_dump(CUR), False)
 
 # The detect script
 det = a["script"]["fresco_detect_input"]
@@ -1363,15 +1359,15 @@ for resp, want in (("70", "True"), ("36\n", "True"), ("", "False"), ("Exception 
 check("failed backlight: flag goes ON only when marking, never OFF; always a logbook line",
       ([x.get("action") for x in sp_ok["else"] if "action" in x], sp_ok["else"][0]["then"][0]["action"]), (["logbook.log"], "input_boolean.turn_on"))
 check("failed backlight message renders", "did not confirm level 35" in render(sp_ok["else"][1]["data"]["message"], {}, now, level=35, pq_reply="boom"), True)
-ap_auto = auto("Fresco - Apply Lux-Driven Backlight")
+ap_auto = auto("Fresco - Apply Scheduled Backlight")
 check("lux-driven apply is skipped while the TV is not on (no wasted ADB call)",
-      any(isinstance(c, dict) and c.get("entity_id") == "media_player.family_room" and c.get("state") == "on" for c in ap_auto["conditions"]), True)
+      any(isinstance(c, dict) and c.get("entity_id") == "media_player.your_tv_remote_player" and c.get("state") == "on" for c in ap_auto["conditions"]), True)
 off_a = auto("Fresco - Off After Stay-On Time")
 off_c = find_cond(off_a["conditions"], "last_changed")
 check("off timer: a missing motion entity does not break the template (counts as old)",
       render(off_c, {"input_number.fresco_stay_on": State("15")}, now), "True")
 check("off timer is unchanged on an HDMI / AV input: only art or home is eligible",
-      [render(tmpl(a, "binary_sensor", "Fresco off eligible"), {"media_player.family_room": State("on", {"app_id": app}), "input_text.fresco_art_app_ids": State("com.mk.tv.gallery"),
+      [render(tmpl(a, "binary_sensor", "Fresco off eligible"), {"media_player.your_tv_remote_player": State("on", {"app_id": app}), "input_text.fresco_art_app_ids": State("com.mk.tv.gallery"),
                                                                 "binary_sensor.fresco_showing_art": State("off")}, now)
        for app in ("com.realtek.tv", "com.google.android.apps.tv.launcherx")], ["False", "True"])
 for nm_, mode_ in (("fresco_set_picture_backlight", "queued"), ("fresco_apply_brightness", "queued"), ("fresco_restore_backlight", "single"), ("fresco_read_backlight", "single"),
