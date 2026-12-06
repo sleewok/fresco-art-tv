@@ -28,7 +28,7 @@ Home Assistant (HA) is the only hub.
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
 | Lux backlight and quiet windows | **Replaced the six-block schedule and sky tiers (2026-12-06).** Backlight = log-scale curve of the smoothed room lux between lux low and lux high; two quiet windows only block motion-on. Offline checks pass; deployed and live-tested for the numbers (not yet watched on a real art evening). Lux thresholds are guesses until the sensor is placed. |
-| Dashboard | **Hand-written, three cards** in the sidebar dashboard "Fresco art TV" (`/fresco-art`): settings and light, quiet windows, and a Load defaults button that asks for confirmation. |
+| Dashboard | **Hand-written, four tabs** (sections view, built-in cards) in the sidebar dashboard "Fresco art TV" (`/fresco-art`): Control, Light and backlight, Quiet windows, Status. Load defaults sits at the bottom of Status behind a confirmation. `homeassistant/dashboard_fresco.yaml` is the full definition of the live dashboard. |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
 
 ## What is installed in Home Assistant
@@ -131,7 +131,7 @@ Home Assistant (HA) is the only hub.
 - **The lux thresholds are guesses** until the sensor is placed and read on a bright and a dim day. A sensor in a dim spot would keep the backlight low all day.
 
 ## Maintenance
-- Everything is hand-written: the package and `homeassistant/dashboard_fresco.yaml`. The live dashboard at `/fresco-art` has to be updated by hand when that file changes: paste it into the raw configuration editor.
+- Everything is hand-written: the package and `homeassistant/dashboard_fresco.yaml`. `homeassistant/dashboard_fresco.yaml` is the full `views:` config of the live dashboard at `/fresco-art`; when it changes, apply it: Edit > three dots > Raw configuration editor (paste, save), or over the websocket with `lovelace/config/save` and `url_path: fresco-art`. Keep the two the same.
 - Check before deploying: `tests/validate_ha.py` (see README for setup).
 - Deploy:
   1. Copy `fresco_art.yaml` to `/config/packages/` on the HA host's `config` share.

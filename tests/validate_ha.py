@@ -427,7 +427,7 @@ for resp, want in (("70", "70"), ("70\n", "70"), ("ok\n45\n", "45"), ("", ""), (
 for lv, want in (("70", "True"), ("100", "True"), ("101", "False"), ("", "False"), ("abc", "False")):
     check(f"read accepts {lv!r}", render(okc, {}, at(12, 0), tv_level=lv), want)
 dash = (ROOT / "homeassistant" / "dashboard_fresco.yaml").read_text(encoding="utf-8")
-check("dashboard has the slider after normal backlight", dash.index("input_number.fresco_normal_backlight") < dash.index("input_number.fresco_manual_backlight"), True)
+check("dashboard has the manual backlight slider and the normal backlight slider", ("input_number.fresco_manual_backlight" in dash, "input_number.fresco_normal_backlight" in dash), (True, True))
 
 print("\n3l. Start art: TV screen classification and stop rule")
 now = at(12, 0)
@@ -604,23 +604,53 @@ def dash_entities(o):
             yield o["entity"]
         if o.get("perform_action"):
             yield o["perform_action"]
+        if isinstance(o.get("entity_id"), str):
+            yield o["entity_id"]
         for v in o.values():
             yield from dash_entities(v)
     elif isinstance(o, list):
         for v in o:
             if isinstance(v, str):
-                yield v
+                if re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", v):
+                    yield v
             else:
                 yield from dash_entities(v)
 
 
 used = sorted(set(dash_entities(docs["dashboard_fresco.yaml"])))
-missing = [e for e in used if e not in known and not e.startswith(("sensor.sonoff_", "binary_sensor.sonoff_"))]
-check("dashboard entities all exist in the package (or are Sonoff sensors)", missing, [])
+EXTERNAL = ("sensor.sonoff_", "binary_sensor.sonoff_", "media_player.family_room", "script.turn_on")
+missing = [e for e in used if e not in known and not e.startswith(EXTERNAL)]
+check("dashboard entities all exist in the package (or are allowed externals)", missing, [])
 print(f"  dashboard references {len(used)} entities")
-cards = docs["dashboard_fresco.yaml"]["cards"]
-check("dashboard: three cards, titles and button", ([c.get("title") or c["type"] for c in cards], cards[2]["tap_action"]["perform_action"], "confirmation" in cards[2]["tap_action"]),
-      (["Fresco art TV", "Quiet windows (no auto-on)", "button"], "script.fresco_load_defaults", True))
+dd = docs["dashboard_fresco.yaml"]
+views = dd["views"]
+check("dashboard: four sections views Control, Light, Quiet windows, Status",
+      ([v["title"] for v in views], {v["type"] for v in views}),
+      (["Control", "Light and backlight", "Quiet windows", "Status"], {"sections"}))
+
+
+def all_cards(o):
+    if isinstance(o, dict):
+        if "type" in o and ("entity" in o or "entities" in o or o["type"] in ("heading", "markdown", "button")):
+            yield o
+        for v in o.values():
+            yield from all_cards(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from all_cards(v)
+
+
+first = views[0]["sections"][0]["cards"]
+check("Control view: first section starts with master, art method, manual slider, read button",
+      [c.get("entity") for c in first[1:5]],
+      ["input_boolean.fresco_automation_enabled", "input_select.fresco_art_method", "input_number.fresco_manual_backlight", "script.fresco_read_backlight"])
+btns = [c for c in all_cards(dd) if c.get("type") == "button"]
+check("dashboard: exactly one button, Load defaults, confirmed, in the last view only",
+      ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[-1]["sections"][-1]["cards"][-1] is btns[0] if btns else None),
+      (["script.fresco_load_defaults"], True, True))
+check("dashboard: no script is run without a deliberate tap_action (load defaults only in the button)",
+      sum(1 for c in all_cards(dd) if "fresco_load_defaults" in yaml.safe_dump(c)), 1)
+check("dashboard: custom cards are not used", [c["type"] for c in all_cards(dd) if str(c.get("type", "")).startswith("custom:")], [])
 check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
       sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
 pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))

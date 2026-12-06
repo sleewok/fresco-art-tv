@@ -1,66 +1,421 @@
-# Hand-written (no longer generated). In HA: open a dashboard > Edit > Add card > Manual,
-# paste this. Entities come from packages/fresco_art.yaml and the Sonoff SNZB-03PR2.
-type: vertical-stack
-cards:
-  - type: entities
-    title: Fresco art TV
-    entities:
-      - entity: input_boolean.fresco_automation_enabled
-      - entity: input_boolean.fresco_resume_enabled
-        name: Resume Gallery when TV turns on
-      - entity: input_select.fresco_art_method
-      - entity: input_number.fresco_normal_backlight
-        name: Normal backlight (outside art)
-      - entity: input_number.fresco_manual_backlight
-        name: Backlight now (manual, sets the TV at once)
-      - entity: script.fresco_read_backlight
-        name: Read backlight from TV into the slider
-        secondary_info: none
-      - type: section
-        label: Light
-      - entity: sensor.sonoff_snzb_03pr2_illuminance
-        name: Room light now
-      - entity: sensor.fresco_lux_smoothed
-        name: Room light, smoothed
-      - entity: sensor.fresco_backlight_level
-        name: Target backlight
-      - entity: input_number.fresco_lux_low
-        name: Lux at or below this = minimum backlight
-      - entity: input_number.fresco_lux_high
-        name: Lux at or above this = maximum backlight
-      - entity: input_number.fresco_backlight_min
-        name: Minimum backlight (dark end)
-      - entity: input_number.fresco_backlight_max
-        name: Maximum backlight (bright end)
-      - type: section
-        label: Right now
-      - entity: input_number.fresco_stay_on
-        name: Stays on after room clears (min)
-      - entity: binary_sensor.fresco_auto_on_allowed_now
-        name: Motion may turn TV on
-      - entity: binary_sensor.fresco_showing_art
-      - entity: input_boolean.fresco_resume_pending
-        name: Gallery was running at last shutdown
-  - type: entities
-    title: Quiet windows (no auto-on)
-    entities:
-      - entity: input_boolean.fresco_quiet1_enabled
-        name: Window 1 enabled
-      - entity: input_datetime.fresco_quiet1_start
-        name: Window 1 start
-      - entity: input_datetime.fresco_quiet1_end
-        name: Window 1 end
-      - entity: input_boolean.fresco_quiet2_enabled
-        name: Window 2 enabled
-      - entity: input_datetime.fresco_quiet2_start
-        name: Window 2 start
-      - entity: input_datetime.fresco_quiet2_end
-        name: Window 2 end
-  - type: button
-    name: Load defaults (overwrites settings)
-    icon: mdi:restore
-    tap_action:
-      action: perform-action
-      perform_action: script.fresco_load_defaults
-      confirmation:
-        text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
+# Fresco art TV: the FULL dashboard definition (the `views:` config stored under /fresco-art).
+# Hand-written. The live dashboard and this file must stay the same.
+# To apply: Settings > Dashboards > "Fresco art TV" > open it > pencil (Edit) > three dots >
+# Raw configuration editor, replace everything with this file, Save. (Or over the websocket:
+# {type: 'lovelace/config/save', url_path: 'fresco-art', config: <this file as JSON>}.)
+# Entities come from packages/fresco_art.yaml, the Sonoff SNZB-03PR2 and media_player.family_room.
+# Built-in cards only. Sections views wrap to one column on a phone, so the first section
+# (the everyday controls) is what you see first there.
+views:
+  # ---------------------------------------------------------------- Control
+  - title: Control
+    path: fresco
+    icon: mdi:television-ambient-light
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Controls
+            heading_style: title
+            icon: mdi:tune
+          - type: tile
+            entity: input_boolean.fresco_automation_enabled
+            name: Automation (master switch)
+            icon: mdi:motion-sensor
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_select.fresco_art_method
+            name: Art method
+            icon: mdi:image-frame
+            features:
+              - type: select-options
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_number.fresco_manual_backlight
+            name: Backlight now (sets the TV at once)
+            icon: mdi:brightness-percent
+            features:
+              - type: numeric-input
+                style: slider
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_read_backlight
+            name: Read backlight from TV into the slider
+            icon: mdi:download
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_read_backlight
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_resume_enabled
+            name: Resume Gallery when TV turns on
+            icon: mdi:play-circle-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Right now
+            heading_style: title
+            icon: mdi:eye-outline
+          - type: tile
+            entity: media_player.family_room
+            name: TV
+            icon: mdi:television
+            state_content:
+              - state
+              - app_id
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: binary_sensor.fresco_showing_art
+            name: Art showing
+            icon: mdi:palette
+            vertical: false
+          - type: tile
+            entity: binary_sensor.sonoff_snzb_03pr2
+            name: Motion
+            icon: mdi:motion-sensor
+            vertical: false
+          - type: tile
+            entity: binary_sensor.fresco_auto_on_allowed_now
+            name: Motion may turn TV on
+            icon: mdi:clock-check-outline
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_number.fresco_stay_on
+            name: Stays on after room clears
+            icon: mdi:timer-outline
+            features:
+              - type: numeric-input
+                style: buttons
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Light
+            heading_style: title
+            icon: mdi:weather-sunny
+          - type: gauge
+            entity: sensor.sonoff_snzb_03pr2_illuminance
+            name: Room light
+            min: 0
+            max: 1000
+            needle: true
+          - type: gauge
+            entity: sensor.fresco_backlight_level
+            name: Target backlight
+            min: 0
+            max: 100
+          - type: tile
+            entity: sensor.fresco_lux_smoothed
+            name: Room light, smoothed
+            icon: mdi:chart-bell-curve
+            vertical: false
+            grid_options:
+              columns: full
+
+  # ------------------------------------------------------------------ Light
+  - title: Light and backlight
+    path: light
+    icon: mdi:brightness-6
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Set the backlight
+            heading_style: title
+            icon: mdi:brightness-percent
+          - type: tile
+            entity: input_number.fresco_manual_backlight
+            name: Backlight now (sets the TV at once)
+            icon: mdi:brightness-percent
+            features:
+              - type: numeric-input
+                style: slider
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_read_backlight
+            name: Read backlight from TV into the slider
+            icon: mdi:download
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_read_backlight
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_number.fresco_normal_backlight
+            name: Normal backlight (outside art)
+            icon: mdi:television
+            features:
+              - type: numeric-input
+                style: slider
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: heading
+            heading: Room light to backlight
+            heading_style: subtitle
+          - type: markdown
+            content: >-
+              Dark room (at or below **lux low**) gives the **minimum** backlight, a bright
+              room (at or above **lux high**) the **maximum**. In between it follows the
+              logarithm of the light, rounded to the nearest 5.
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_number.fresco_lux_low
+                name: Lux low
+                icon: mdi:weather-night
+              - entity: input_number.fresco_lux_high
+                name: Lux high
+                icon: mdi:weather-sunny
+              - entity: input_number.fresco_backlight_min
+                name: Min backlight
+                icon: mdi:brightness-4
+              - entity: input_number.fresco_backlight_max
+                name: Max backlight
+                icon: mdi:brightness-7
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Last 24 hours
+            heading_style: title
+            icon: mdi:chart-line
+          - type: history-graph
+            title: Room light
+            hours_to_show: 24
+            entities:
+              - entity: sensor.sonoff_snzb_03pr2_illuminance
+                name: Room light
+              - entity: sensor.fresco_lux_smoothed
+                name: Smoothed
+          - type: history-graph
+            title: Backlight
+            hours_to_show: 24
+            entities:
+              - entity: sensor.fresco_backlight_level
+                name: Target
+              - entity: input_number.fresco_manual_backlight
+                name: Manual slider
+          - type: history-graph
+            title: Motion and TV
+            hours_to_show: 24
+            entities:
+              - entity: binary_sensor.sonoff_snzb_03pr2
+                name: Motion
+              - entity: media_player.family_room
+                name: TV
+              - entity: binary_sensor.fresco_showing_art
+                name: Art showing
+
+  # ---------------------------------------------------------- Quiet windows
+  - title: Quiet windows
+    path: quiet
+    icon: mdi:sleep
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Window 1
+            heading_style: title
+            icon: mdi:numeric-1-circle-outline
+          - type: tile
+            entity: input_boolean.fresco_quiet1_enabled
+            name: Window 1 enabled
+            icon: mdi:sleep
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_datetime.fresco_quiet1_start
+                name: From
+              - entity: input_datetime.fresco_quiet1_end
+                name: To
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Window 2
+            heading_style: title
+            icon: mdi:numeric-2-circle-outline
+          - type: tile
+            entity: input_boolean.fresco_quiet2_enabled
+            name: Window 2 enabled
+            icon: mdi:sleep
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_datetime.fresco_quiet2_start
+                name: From
+              - entity: input_datetime.fresco_quiet2_end
+                name: To
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Is auto-on allowed?
+            heading_style: title
+            icon: mdi:clock-check-outline
+          - type: tile
+            entity: binary_sensor.fresco_auto_on_allowed_now
+            name: Motion may turn TV on
+            icon: mdi:clock-check-outline
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: binary_sensor.sonoff_snzb_03pr2
+            name: Motion
+            icon: mdi:motion-sensor
+            vertical: false
+          - type: markdown
+            content: >-
+              While an enabled window is running, motion will **not** turn the TV on.
+              A window may cross midnight (for example 23:00 to 07:00).
+
+  # ----------------------------------------------------------------- Status
+  - title: Status
+    path: status
+    icon: mdi:information-outline
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Everything at a glance
+            heading_style: title
+            icon: mdi:eye-outline
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - type: simple-entity
+                entity: media_player.family_room
+                name: TV
+              - entity: binary_sensor.fresco_showing_art
+                name: Art showing
+              - entity: binary_sensor.sonoff_snzb_03pr2
+                name: Motion
+              - entity: binary_sensor.fresco_auto_on_allowed_now
+                name: Motion may turn TV on
+              - type: simple-entity
+                entity: input_number.fresco_stay_on
+                name: Stays on after room clears (min)
+              - type: divider
+              - entity: sensor.sonoff_snzb_03pr2_illuminance
+                name: Room light
+              - entity: sensor.fresco_lux_smoothed
+                name: Room light, smoothed
+              - entity: sensor.fresco_backlight_level
+                name: Target backlight
+              - type: simple-entity
+                entity: input_number.fresco_manual_backlight
+                name: Backlight slider
+              - type: divider
+              - entity: input_boolean.fresco_backlight_overridden
+                name: Backlight is at an art level
+              - entity: input_boolean.fresco_resume_pending
+                name: Gallery was running at last shutdown
+              - entity: sensor.sonoff_snzb_03pr2_battery
+                name: Sensor battery
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: History
+            heading_style: title
+            icon: mdi:chart-timeline-variant
+          - type: history-graph
+            title: Motion, TV and art
+            hours_to_show: 48
+            entities:
+              - entity: binary_sensor.sonoff_snzb_03pr2
+                name: Motion
+              - entity: media_player.family_room
+                name: TV
+              - entity: binary_sensor.fresco_showing_art
+                name: Art showing
+              - entity: binary_sensor.fresco_auto_on_allowed_now
+                name: Auto-on allowed
+          - type: history-graph
+            title: Light and backlight
+            hours_to_show: 48
+            entities:
+              - entity: sensor.sonoff_snzb_03pr2_illuminance
+                name: Room light
+              - entity: sensor.fresco_backlight_level
+                name: Target backlight
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: heading
+            heading: Maintenance
+            heading_style: subtitle
+            icon: mdi:wrench-outline
+          - type: button
+            name: Load defaults (overwrites settings)
+            icon: mdi:restore
+            show_state: false
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_load_defaults
+              confirmation:
+                text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
+            grid_options:
+              columns: 6

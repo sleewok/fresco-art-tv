@@ -4,13 +4,13 @@ Home Assistant turns the onn Fresco on when the Sonoff SNZB-03PR2 sensor sees mo
 
 ## Layout
 - `homeassistant/packages/fresco_art.yaml`: the one hand-written HA package (helpers, light sensors, scripts, 5 automations plus the backlight ones)
-- `homeassistant/dashboard_fresco.yaml`: the dashboard cards, hand-written; paste into a dashboard card
+- `homeassistant/dashboard_fresco.yaml`: the full dashboard (four tabs, built-in cards), hand-written; it is the live `/fresco-art` dashboard's whole configuration: Edit > three dots > Raw configuration editor, paste, save
 - `PLAN.md`: status, next steps, risks and rollback
 - `scripts/`: PC-side adb tests (read-only except the brightness test, which restores its changes)
 - `tools/platform-tools/`: adb, extracted from the zip you supplied. `adb.exe` is Google-signed, and the scripts re-check that on every run
 
 ## Light, quiet windows and settings (in Home Assistant)
-All of it is edited from the dashboard cards in `homeassistant/dashboard_fresco.yaml`. There is no time schedule and no weather input.
+All of it is edited from the "Fresco art TV" dashboard (tabs Control, Light and backlight, Quiet windows, Status), defined in `homeassistant/dashboard_fresco.yaml`. There is no time schedule and no weather input.
 
 **Backlight follows the room light.** The Sonoff SNZB-03PR2's lux (`sensor.sonoff_snzb_03pr2_illuminance`) is smoothed (`sensor.fresco_lux_smoothed`: each minute and each reading, new = old x 0.7 + lux x 0.3) and turned into a target level (`sensor.fresco_backlight_level`) on a log scale:
 - At or below **lux low** (default 10): the **minimum backlight** (default 0).
