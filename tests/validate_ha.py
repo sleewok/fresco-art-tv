@@ -1497,5 +1497,132 @@ for method_, app_, want in (("Custom app", "com.example.art", "input_boolean.tur
     st_ = {"input_select.fresco_art_method": State(method_), "input_text.fresco_art_app_ids": State("com.example.art,com.mk.tv.gallery")}
     check(f"remember at shutdown: {method_}, app {app_}", render(rem_t, st_, now, trigger={"from_state": State("on", {"app_id": app_}), "to_state": State("off")}), want)
 
+print("\n3u. Generalisation guards: no owner-specific content, placeholders in one documented place, config tooling")
+import json, os, shutil, subprocess, tempfile
+
+SKIP_DIRS = {".git", ".venv", "tools", "results", ".claude", "build", "__pycache__", "node_modules"}
+TEXT_EXT = {".md", ".yaml", ".yml", ".ps1", ".py", ".json", ".txt", ".gitignore"}
+
+
+def repo_text_files():
+    for dp, dns, fns in os.walk(ROOT):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        for fn in fns:
+            fp = Path(dp) / fn
+            if fp.suffix.lower() in TEXT_EXT or fn == ".gitignore":
+                yield fp
+
+
+REPO_FILES = list(repo_text_files())
+check("the scan sees the package, dashboard, validator, scripts and notes", sorted({f.name for f in REPO_FILES} & {"fresco_art.yaml", "dashboard_fresco.yaml", "validate_ha.py", "README.md", "Common.ps1", "send-wol.ps1"}),
+      ["Common.ps1", "README.md", "dashboard_fresco.yaml", "fresco_art.yaml", "send-wol.ps1", "validate_ha.py"])
+
+# ---- no IPv4 literals, no MAC addresses (documentation ranges and loopback are allowed)
+IPV4 = re.compile(r"(?<![0-9.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9.]*[0-9])")
+DOC_NETS = (("192", "0", "2"), ("198", "51", "100"), ("203", "0", "113"))
+
+
+def ip_ok(m):
+    o = m.groups()
+    return o[:3] in DOC_NETS or m.group(0) in ("0.0.0.0", "127.0.0.1", "255.255.255.255") or any(int(x) > 255 for x in o)
+
+
+bad_ip = []
+bad_mac = []
+for f in REPO_FILES:
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    for m in IPV4.finditer(txt):
+        if not ip_ok(m):
+            bad_ip.append((f.name, m.group(0)))
+    for m in re.finditer(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])", txt):
+        bad_mac.append((f.name, m.group(0)))
+check("no IPv4 literal anywhere (only documentation ranges 192.0.2.x, 198.51.100.x, 203.0.113.x and loopback)", bad_ip, [])
+check("no MAC address anywhere", bad_mac, [])
+
+# ---- no known personal strings (built from pieces so this file does not contain them)
+PERSONAL = ["s" + "leew" + "ok", "s" + "leew", "uber" + "active", "chicken" + "killer", "pixel_" + "9a", "pixel " + "9a", "n00" + "bs", "7c:01:" + "3e", "98:7a:" + "9b",
+            "192.168." + "0.", "family_" + "room", "sonoff_" + "snzb", "googletv" + "6032", "android_tv_" + "192", "mobile_app_" + "pixel"]
+hits = []
+for f in REPO_FILES:
+    low = f.read_text(encoding="utf-8", errors="replace").lower()
+    low = re.sub(r"github\.com/" + "s" + "leew" + r"ok/[\w.-]+", "", low)  # a link to the project's own repository is fine
+    for t in PERSONAL:
+        if t.lower() in low:
+            hits.append((f.name, t[:4] + "..."))
+check("no personal string (owner handle, domain, phone, SSID, MAC, room, entity ids) in any tracked-style text file", hits, [])
+
+# ---- placeholders: seven, documented once in the CONFIG block, no one is the start of another
+PH = {"motion": "binary_sensor.your_motion_sensor", "lux": "sensor.your_lux_sensor", "battery": "sensor.your_battery_sensor",
+      "tv_remote_player": "media_player.your_tv_remote_player", "tv_remote": "remote.your_tv_remote",
+      "tv_adb_player": "media_player.your_tv_adb_player", "notify": "notify.your_phone_notify"}
+check("seven placeholders", len(PH), 7)
+check("no placeholder is a substring of another (plain find and replace is safe)",
+      [(x, y) for x in PH.values() for y in PH.values() if x != y and x in y], [])
+head = ART_RAW.split("\n# How it decides:")[0]
+check("the CONFIG block at the top of the package documents every placeholder exactly once, as a line of its own",
+      {k: len(re.findall(rf"(?m)^#\s+{re.escape(v)}\s{{2,}}\S", head)) for k, v in PH.items()}, {k: 1 for k in PH})
+check("CONFIG block parts A, B and C are present", [x in head for x in ("# A. SEVEN ENTITY IDS", "# B. DEVICE SETTINGS", "# C. BACKLIGHT CONTROL")], [True] * 3)
+check("every placeholder is used in the package", {k: v in ART_RAW.split("# How it decides:", 1)[1] for k, v in PH.items()}, {k: True for k in PH})
+check("the dashboard uses only these placeholders for entities from outside the package",
+      sorted(set(re.findall(r"\b(?:binary_sensor|sensor|media_player|remote|notify)\.(?!fresco_)[a-z0-9_]+", DASH_RAW)) - set(PH.values())), [])
+SERVICE_OBJ = {"set_value", "set_datetime", "trigger", "send_command", "select_option"}
+ENT_RE = re.compile(r"\b(binary_sensor|sensor|media_player|remote|notify|input_boolean|input_number|input_text|input_select|input_datetime|script|automation|switch|light|weather|sun|person|device_tracker|zone)\.([a-z0-9_]+)")
+stray = {}
+for nm_, raw in (("package", ART_RAW), ("dashboard", DASH_RAW)):
+    for dom_, obj_ in ENT_RE.findall(raw):
+        full = f"{dom_}.{obj_}"
+        if obj_.startswith("fresco_") or full in PH.values() or obj_.startswith("turn_") or obj_ in SERVICE_OBJ:
+            continue
+        stray.setdefault(nm_, set()).add(full)
+check("no entity id from outside the package other than the seven placeholders (and service names) in the package or dashboard", {k: sorted(v) for k, v in stray.items()}, {})
+
+# ---- device specifics sit in helpers or are labelled, not scattered as bare literals in actions
+check("the Realtek helper class and jar are named only in the two backlight scripts",
+      sorted(k for k, v in a["script"].items() if "vendor.rtk" in yaml.safe_dump(v)), ["fresco_read_backlight", "fresco_set_picture_backlight"])
+check("no automation or template names a vendor package directly except through a fallback expression with its helper",
+      [x["id"] for x in a["automation"] if re.search(r"'com\.(mk|realtek)\.[a-z.]+'", yaml.safe_dump(x)) and "input_text.fresco_" not in yaml.safe_dump(x)], [])
+
+# ---- configured copies: the owner-style round trip with the tooling
+FAKE = {"motion": "binary_sensor.t_motion", "lux": "sensor.t_lux", "battery": "sensor.t_batt", "tv_remote_player": "media_player.t_tv",
+        "tv_remote": "remote.t_tv", "tv_adb_player": "media_player.t_tv_adb", "notify": "notify.t_phone"}
+swapped = ART_RAW
+for k, v in PH.items():
+    swapped = swapped.replace(v, FAKE[k])
+sw_doc = yaml.load(swapped, Loader=UniqueKeyLoader)
+check("with every placeholder replaced the package still parses and has the same item counts",
+      [(d, len(sw_doc[d])) for d in ("input_boolean", "input_text", "script", "automation", "template")], [(d, len(a[d])) for d in ("input_boolean", "input_text", "script", "automation", "template")])
+check("after replacement no placeholder remains and every fake id is used", ([v for v in PH.values() if v in swapped], [v for v in FAKE.values() if v not in swapped]), ([], []))
+ps = shutil.which("powershell.exe") or shutil.which("pwsh")
+if ps:
+    with tempfile.TemporaryDirectory() as td:
+        cfgp = Path(td) / "cfg.json"
+        cfgp.write_text(json.dumps(FAKE), encoding="utf-8")
+        outp = Path(td) / "out"
+        r_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(cfgp), "-OutDir", str(outp)],
+                            capture_output=True, text=True)
+        got_pkg = (outp / "packages" / "fresco_art.yaml").read_text(encoding="utf-8") if (outp / "packages" / "fresco_art.yaml").exists() else ""
+        dash_sw = DASH_RAW
+        for k, v in PH.items():
+            dash_sw = dash_sw.replace(v, FAKE[k])
+        got_dash = (outp / "dashboard_fresco.yaml").read_text(encoding="utf-8") if (outp / "dashboard_fresco.yaml").exists() else ""
+        check("Apply-FrescoConfig.ps1 (run offline into a temp folder) writes exactly the replaced package and dashboard", (r_.returncode, got_pkg == swapped, got_dash == dash_sw), (0, True, True))
+        bad_cfg = Path(td) / "bad.json"
+        bad_cfg.write_text(json.dumps({**FAKE, "motion": "Sensor.Bad Id"}), encoding="utf-8")
+        r2_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(bad_cfg), "-OutDir", str(Path(td) / "out2")],
+                             capture_output=True, text=True)
+        check("Apply-FrescoConfig.ps1 refuses a malformed entity id", (r2_.returncode != 0, (Path(td) / "out2").exists()), (True, False))
+else:
+    print("  [skip] no PowerShell found: Apply-FrescoConfig.ps1 not exercised")
+check("example config has all seven keys", sorted(json.loads((ROOT / "fresco_config.example.json").read_text(encoding="utf-8"))), sorted(PH))
+gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+check("your own config and the build output are git-ignored", ("fresco_config.json" in gi.split(), "build/" in gi.split()), (True, True))
+check("scripts take the TV address as a parameter: every script that talks to a TV has a mandatory -TvIp or -Ip",
+      sorted(f.name for f in (ROOT / "scripts").glob("*.ps1")
+             if f.name not in ("Common.ps1", "Apply-FrescoConfig.ps1", "send-wol.ps1", "Pair-Fresco.ps1")
+             and not re.search(r"Mandatory\)\]\[string\]\$(TvIp|Ip)\b", f.read_text(encoding="utf-8"))), [])
+check("send-wol and pair scripts have no built-in address (send-wol: mandatory MAC; pair: mandatory pairing address)",
+      (bool(re.search(r"Mandatory\)\]\[string\]\$Mac", (ROOT / "scripts" / "send-wol.ps1").read_text(encoding="utf-8"))),
+       bool(re.search(r"Mandatory\)\]\[string\]\$PairAddress", (ROOT / "scripts" / "Pair-Fresco.ps1").read_text(encoding="utf-8")))), (True, True))
+
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

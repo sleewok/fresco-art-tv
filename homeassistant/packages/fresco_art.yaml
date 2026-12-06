@@ -20,9 +20,9 @@
 #      remote.your_tv_remote                  that integration's remote entity (debug keys only)
 #      media_player.your_tv_adb_player        the Android Debug Bridge integration's media
 #                                             player for the SAME TV (runs the shell commands)
-#      notify.your_phone_notify               your phone's notify action (Companion app,
-#                                             notify.mobile_app_<your phone>). Optional: if it
-#                                             does not exist, only the push fails
+#      notify.your_phone_notify               your phone's notify action (the HA Companion
+#                                             app creates one per phone). Optional: if it does
+#                                             not exist, only the push fails
 #
 # B. DEVICE SETTINGS are helpers, not code (dashboard, Status tab, "Device settings"):
 #    home-screen app ids, art app ids, Gallery package and launch component, the TV-input app
