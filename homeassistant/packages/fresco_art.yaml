@@ -154,8 +154,22 @@ input_number:
     step: 1
     unit_of_measurement: "%"
     mode: slider
+  fresco_debug_level:
+    name: Fresco debug test level
+    # Debug tab only: the level script.fresco_debug_set_backlight sends to the TV. Nothing
+    # else reads it. No `initial:`.
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
 
 input_text:
+  fresco_debug_screen:
+    name: Fresco debug screen in front
+    # Debug tab only: the TV's answer from script.fresco_debug_show_screen, with the time.
+    # Nothing else reads it. 255 is the most an input_text holds.
+    max: 255
   fresco_art_app_ids:
     name: Fresco art app IDs (comma separated)
     # app_id values the TV reports while art is showing (set by the defaults script;
@@ -627,6 +641,124 @@ script:
       - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.fresco_resume_enabled
+
+  # ---------------------------------------------------------------------------
+  # Debug scripts (dashboard tab "Debug"). Each is ONE plain TV action, run only by a
+  # button press. No automation references them, and nothing here changes how the real
+  # scripts and automations behave.
+  # ---------------------------------------------------------------------------
+  # Asks the TV which screen is in front and writes the (time-stamped) answer to
+  # input_text.fresco_debug_screen. Read-only on the TV.
+  fresco_debug_show_screen:
+    alias: Fresco debug - show what is in front now
+    mode: single
+    max_exceeded: silent
+    sequence:
+      # Not a bare condition: the helper should say why there is no answer.
+      - if:
+          - condition: template
+            value_template: "{{ states('media_player.android_tv_192_168_0_133') in ['unavailable', 'unknown'] }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_debug_screen
+            data:
+              value: "{{ now().strftime('%H:%M:%S') }} No answer: ADB is unavailable"
+          - stop: ADB is unavailable
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+        continue_on_error: true
+      # An empty or missing reply is written as a message. The text is cut to 255
+      # characters, because input_text.set_value fails on anything longer.
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_debug_screen
+        data:
+          value: >-
+            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = r.splitlines() | map('trim') | join(' ') | trim %}
+            {{ (now().strftime('%H:%M:%S') ~ ' ' ~ (r if r != '' else '(no answer from the TV)'))[:255] }}
+
+  # Sends input_number.fresco_debug_level to the TV's picture backlight. mark: true, so the
+  # flag says the backlight is away from normal and "restore normal backlight" (or the
+  # restore automation, 20 s after the next app change) puts it back.
+  fresco_debug_set_backlight:
+    alias: Fresco debug - set backlight to the test level
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: script.fresco_set_picture_backlight
+        data:
+          level: "{{ states('input_number.fresco_debug_level') | int(70) }}"
+          require_art: false
+          mark: true
+
+  # Wake: ADB WAKEUP (keycode 224). Does nothing on a TV that is already awake.
+  fresco_debug_wake:
+    alias: Fresco debug - wake TV (ADB WAKEUP)
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: input keyevent 224
+
+  # Sleep: ADB SLEEP (keycode 223), the same key the off automation sends.
+  fresco_debug_sleep:
+    alias: Fresco debug - sleep TV (ADB SLEEP)
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: input keyevent 223
+
+  fresco_debug_home:
+    alias: Fresco debug - HOME key
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: remote.send_command
+        target:
+          entity_id: remote.family_room
+        data:
+          command: HOME
+
+  fresco_debug_back:
+    alias: Fresco debug - BACK key
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: remote.send_command
+        target:
+          entity_id: remote.family_room
+        data:
+          command: BACK
+
+  # Opens Gallery's first screen, the same launch start-art uses from the home screen.
+  fresco_debug_open_gallery:
+    alias: Fresco debug - open Gallery
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
 
 automation:
   # -------------------------------------------------------------------------

@@ -28,7 +28,7 @@ Home Assistant (HA) is the only hub.
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
 | Lux backlight and quiet windows | **Replaced the six-block schedule and sky tiers (2026-12-06).** Backlight = log-scale curve of the smoothed room lux between lux low and lux high; two quiet windows only block motion-on. Offline checks pass; deployed and live-tested for the numbers (not yet watched on a real art evening). Lux thresholds are guesses until the sensor is placed. |
-| Dashboard | **Hand-written, four tabs** (sections view, built-in cards) in the sidebar dashboard "Fresco art TV" (`/fresco-art`): Control, Light and backlight, Quiet windows, Status. Load defaults sits at the bottom of Status behind a confirmation. `homeassistant/dashboard_fresco.yaml` is the full definition of the live dashboard. |
+| Dashboard | **Hand-written, five tabs** (sections view, built-in cards) in the sidebar dashboard "Fresco art TV" (`/fresco-art`): Control, Light and backlight, Quiet windows, Status, Debug. Debug (added 2026-12-06) is for manual tests: a button, a short description and live state for every script, automation and basic TV action, plus a logbook; risky buttons ask first. Load defaults sits at the bottom of Status behind a confirmation. `homeassistant/dashboard_fresco.yaml` is the full definition of the live dashboard. |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
 
 ## What is installed in Home Assistant

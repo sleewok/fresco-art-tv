@@ -596,6 +596,10 @@ for g in a["template"]:
     for kind in ("sensor", "binary_sensor"):
         known |= {f"{kind}.{slug(e['name'])}" for e in g.get(kind, [])}
 known |= {f"automation.{slug(x['alias'])}" for x in a["automation"]}
+# The apply automation was created under an older alias ("Apply Scheduled Backlight"), so its
+# live entity id is still automation.fresco_apply_scheduled_backlight (the entity id does not
+# follow later alias changes). The Debug tab uses the live id.
+known.add("automation.fresco_apply_scheduled_backlight")
 
 
 def dash_entities(o):
@@ -618,20 +622,21 @@ def dash_entities(o):
 
 
 used = sorted(set(dash_entities(docs["dashboard_fresco.yaml"])))
-EXTERNAL = ("sensor.sonoff_", "binary_sensor.sonoff_", "media_player.family_room", "script.turn_on")
+EXTERNAL = ("sensor.sonoff_", "binary_sensor.sonoff_", "media_player.family_room", "script.turn_on", "automation.trigger")
 missing = [e for e in used if e not in known and not e.startswith(EXTERNAL)]
 check("dashboard entities all exist in the package (or are allowed externals)", missing, [])
 print(f"  dashboard references {len(used)} entities")
 dd = docs["dashboard_fresco.yaml"]
 views = dd["views"]
-check("dashboard: four sections views Control, Light, Quiet windows, Status",
+check("dashboard: five sections views Control, Light, Quiet windows, Status, Debug",
       ([v["title"] for v in views], {v["type"] for v in views}),
-      (["Control", "Light and backlight", "Quiet windows", "Status"], {"sections"}))
+      (["Control", "Light and backlight", "Quiet windows", "Status", "Debug"], {"sections"}))
+check("dashboard has 5 views", len(views), 5)
 
 
 def all_cards(o):
     if isinstance(o, dict):
-        if "type" in o and ("entity" in o or "entities" in o or o["type"] in ("heading", "markdown", "button")):
+        if "type" in o and ("entity" in o or "entities" in o or o["type"] in ("heading", "markdown", "button", "logbook")):
             yield o
         for v in o.values():
             yield from all_cards(v)
@@ -645,16 +650,168 @@ check("Control view: first section starts with master, art method, manual slider
       [c.get("entity") for c in first[1:5]],
       ["input_boolean.fresco_automation_enabled", "input_select.fresco_art_method", "input_number.fresco_manual_backlight", "script.fresco_read_backlight"])
 btns = [c for c in all_cards(dd) if c.get("type") == "button"]
-check("dashboard: exactly one button, Load defaults, confirmed, in the last view only",
-      ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[-1]["sections"][-1]["cards"][-1] is btns[0] if btns else None),
+check("dashboard: exactly one button card, Load defaults, confirmed, at the end of the Status view (Debug uses tiles)",
+      ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[3]["sections"][-1]["cards"][-1] is btns[0] if btns else None),
       (["script.fresco_load_defaults"], True, True))
-check("dashboard: no script is run without a deliberate tap_action (load defaults only in the button)",
-      sum(1 for c in all_cards(dd) if "fresco_load_defaults" in yaml.safe_dump(c)), 1)
+check("dashboard: load defaults is run from one card in the four everyday views",
+      sum(1 for v in views[:4] for c in all_cards(v) if "fresco_load_defaults" in yaml.safe_dump(c)), 1)
 check("dashboard: custom cards are not used", [c["type"] for c in all_cards(dd) if str(c.get("type", "")).startswith("custom:")], [])
 check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
       sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
 pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))
 check("every fresco_ entity named in the package exists (quiet-window names are built in a loop)", sorted(e for e in pk if e not in known and not e.endswith("fresco_quiet")), [])
+
+print("\n3o. Debug tab and debug scripts")
+dbg = views[4]
+check("Debug view: title, path, sections", (dbg["title"], dbg["path"], dbg["type"]), ("Debug", "debug", "sections"))
+DSCR = {k: v for k, v in a["script"].items() if k.startswith("fresco_debug_")}
+check("debug scripts present", sorted(DSCR), sorted("fresco_debug_" + n for n in ("show_screen", "set_backlight", "wake", "sleep", "home", "back", "open_gallery")))
+check("debug helpers present, ids prefixed fresco_debug_ (level 0-100, screen text max 255)",
+      (a["input_number"]["fresco_debug_level"]["min"], a["input_number"]["fresco_debug_level"]["max"], a["input_text"]["fresco_debug_screen"]["max"]), (0, 100, 255))
+# Every template in every debug script renders without error.
+dstore = {ADBE: State("idle", {"adb_response": R("com.mk.tv.gallery/.ui.ImagePlayActivity")}), "input_number.fresco_debug_level": State("40.0"),
+          "media_player.family_room": State("on", {"app_id": "com.mk.tv.gallery"})}
+rendered = 0
+bad_t = []
+for name, scr in DSCR.items():
+    for path, src in walk(scr, name):
+        try:
+            render(src, dstore, at(12, 0))
+            rendered += 1
+        except Exception as e:  # noqa: BLE001
+            bad_t.append((path, str(e)))
+check("every debug script template renders", bad_t, [])
+print(f"  rendered {rendered} debug script templates")
+dsl = DSCR["fresco_debug_set_backlight"]["sequence"][0]
+check("set-backlight script: sends the test level, require_art false, to the set script",
+      (dsl["action"], render(dsl["data"]["level"], dstore, at(12, 0)), dsl["data"]["require_art"]), ("script.fresco_set_picture_backlight", "40", False))
+check("set-backlight script: level unset -> 70", render(dsl["data"]["level"], {}, at(12, 0)), "70")
+cmds = {k: [x["data"]["command"] for x in v["sequence"] if x.get("action") == "androidtv.adb_command"] for k, v in DSCR.items()}
+check("wake is ADB keycode 224, sleep keycode 223, open Gallery is one am start",
+      (cmds["fresco_debug_wake"], cmds["fresco_debug_sleep"], cmds["fresco_debug_open_gallery"]),
+      (["input keyevent 224"], ["input keyevent 223"], ["am start -n com.mk.tv.gallery/.ui.main.SplashActivity"]))
+check("HOME and BACK are single Remote key presses",
+      [(x["action"], x["data"]["command"]) for k in ("fresco_debug_home", "fresco_debug_back") for x in DSCR[k]["sequence"]],
+      [("remote.send_command", "HOME"), ("remote.send_command", "BACK")])
+# show-screen: reply handling.
+ss = DSCR["fresco_debug_show_screen"]["sequence"]
+check("show-screen asks the TV with the topResumedActivity command",
+      [x["data"]["command"] for x in ss if x.get("action") == "androidtv.adb_command"], ["dumpsys activity activities | grep -m1 topResumedActivity"])
+check("show-screen tolerates a failed ADB call", [x.get("continue_on_error") for x in ss if x.get("action") == "androidtv.adb_command"], [True])
+guard = ss[0]
+gt = guard["if"][0]["value_template"]
+check("show-screen: ADB unavailable writes a message and stops",
+      (render(gt, {ADBE: State("unavailable")}, at(12, 0)), render(gt, {ADBE: State("idle")}, at(12, 0)),
+       [x.get("action") for x in guard["then"] if "action" in x], any("stop" in x for x in guard["then"])),
+      ("True", "False", ["input_text.set_value"], True))
+check("show-screen: unavailable message says why", render(guard["then"][0]["data"]["value"], {}, at(12, 0)), "12:00:00 No answer: ADB is unavailable")
+setv = next(x for x in ss if x.get("action") == "input_text.set_value" and x is not guard["then"][0])["data"]["value"]
+
+
+def shown(resp):
+    st = {ADBE: State("idle", {} if resp is None else {"adb_response": resp})}
+    return render(setv, st, at(12, 0))
+
+
+check("show-screen: missing reply", shown(None), "12:00:00 (no answer from the TV)")
+check("show-screen: empty reply", shown(""), "12:00:00 (no answer from the TV)")
+check("show-screen: blank reply", shown("  \n \r\n"), "12:00:00 (no answer from the TV)")
+check("show-screen: normal reply is trimmed and kept", shown(R("com.mk.tv.gallery/.ui.ImagePlayActivity")),
+      "12:00:00 " + R("com.mk.tv.gallery/.ui.ImagePlayActivity").strip())
+check("show-screen: multi-line reply on one line", shown("a\nb\r\nc"), "12:00:00 a b c")
+check("show-screen: a 1000 character reply is cut to 255", len(shown("x" * 1000)), 255)
+check("show-screen: never longer than the helper's maximum", len(shown("ab\r\n" * 200)) <= a["input_text"]["fresco_debug_screen"]["max"], True)
+check("show-screen: a short reply is not padded", len(shown("abc")), len("12:00:00 abc"))
+# Nothing else uses the debug items.
+check("no automation references a debug script or helper", "fresco_debug" in yaml.safe_dump(a["automation"]), False)
+check("no non-debug script references a debug script or helper",
+      [k for k, v in a["script"].items() if not k.startswith("fresco_debug_") and "fresco_debug" in yaml.safe_dump(v)], [])
+check("no template sensor reads a debug helper", "fresco_debug" in yaml.safe_dump(a["template"]), False)
+check("debug scripts touch only the two debug helpers",
+      sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}),
+      ["input_number.fresco_debug_level", "input_text.fresco_debug_screen"])
+check("no debug script is referenced anywhere else in the package (comments aside)",
+      [m for m in re.findall(r"script\.fresco_debug_\w+", re.sub(r"(?m)^\s*#.*$", "", ART_RAW))], [])
+
+
+# Dashboard: buttons and confirmations.
+def taps(o):
+    if isinstance(o, dict):
+        t = o.get("tap_action")
+        if isinstance(t, dict) and t.get("action") == "perform-action":
+            yield o, t
+        for v in o.values():
+            yield from taps(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from taps(v)
+
+
+dbg_taps = list(taps(dbg))
+by_action = {}
+for card, t in dbg_taps:
+    by_action.setdefault(t["perform_action"], []).append((card, t))
+SCRIPTS_ON_TAB = {"script.fresco_" + n for n in ("start_art", "apply_brightness", "restore_backlight", "read_backlight", "load_defaults")} | {"script." + k for k in DSCR}
+check("every script has a button on the Debug tab", sorted(SCRIPTS_ON_TAB - set(by_action)), [])
+check("fresco_start_art has both takeover variants", sorted(str(t["data"]["takeover"]) for _, t in by_action["script.fresco_start_art"]), ["False", "True"])
+AUTOS = ["automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time", "automation.fresco_apply_scheduled_backlight",
+         "automation.fresco_restore_normal_backlight_after_art", "automation.fresco_remember_gallery_at_shutdown",
+         "automation.fresco_resume_gallery_on_power_on", "automation.fresco_set_manual_backlight"]
+trig = {}
+for card, t in by_action["automation.trigger"]:
+    trig.setdefault(t["target"]["entity_id"], []).append(t["data"]["skip_condition"])
+check("every automation has a Run button (skip_condition false)", sorted(e for e in AUTOS if False not in trig.get(e, [])), [])
+check("only these automations have a Force button", sorted(e for e, v in trig.items() if True in v),
+      sorted(["automation.fresco_motion_on", "automation.fresco_apply_scheduled_backlight",
+              "automation.fresco_restore_normal_backlight_after_art", "automation.fresco_resume_gallery_on_power_on"]))
+check("no force button for off-after-stay-on, remember-Gallery or manual-backlight (sleep the TV / corrupt state / no trigger value)",
+      [e for e in ("automation.fresco_off_after_stay_on_time", "automation.fresco_remember_gallery_at_shutdown", "automation.fresco_set_manual_backlight") if True in trig.get(e, [])], [])
+check("automation buttons trigger known automations", sorted(set(trig) - known), [])
+unconf = []
+for card, t in dbg_taps:
+    pa = t["perform_action"]
+    risky = (pa in ("script.fresco_debug_sleep", "script.fresco_debug_wake", "script.fresco_debug_set_backlight", "script.fresco_load_defaults")
+             or (pa == "script.fresco_start_art" and t["data"]["takeover"] is True)
+             or (pa == "automation.trigger" and (t["data"]["skip_condition"] is True
+                                                 or t["target"]["entity_id"] in ("automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time"))))
+    if risky and not t.get("confirmation", {}).get("text"):
+        unconf.append((pa, card.get("name")))
+check("sleep, wake, test backlight, load defaults, takeover start, every force and motion-on/off run have a confirmation", unconf, [])
+check("every automation.trigger button sets skip_condition explicitly", [t for _, t in by_action["automation.trigger"] if not isinstance(t["data"].get("skip_condition"), bool)], [])
+check("read-only tests come first on the tab",
+      [c.get("entity") for c in dbg["sections"][0]["cards"] if c["type"] == "tile"], ["script.fresco_debug_show_screen", "script.fresco_read_backlight"])
+check("Debug tab has a 3 hour logbook and the traces note",
+      ([c["hours_to_show"] for c in all_cards(dbg) if c["type"] == "logbook"], "Traces" in yaml.safe_dump(dbg)), ([3], True))
+lb = next(c for c in all_cards(dbg) if c["type"] == "logbook")
+check("logbook covers every script and automation on the tab", sorted((SCRIPTS_ON_TAB | set(AUTOS)) - set(lb["target"]["entity_id"])), [])
+rows = [e for c in dbg["sections"][1]["cards"] if c["type"] == "entities" for e in c["entities"]]
+check("live panel: every script and automation row shows last-triggered",
+      sorted(e["entity"] for e in rows if e.get("secondary_info") != "last-triggered" and e["entity"].split(".")[0] in ("script", "automation")), [])
+check("live panel lists all scripts and automations", sorted((SCRIPTS_ON_TAB | set(AUTOS)) - {e["entity"] for e in rows}), [])
+check("live panel shows TV, motion, lux, smoothed lux, target, auto-on, showing art, overridden, resume pending, TV backlight slider",
+      sorted({"media_player.family_room", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_illuminance", "sensor.fresco_lux_smoothed", "sensor.fresco_backlight_level",
+              "binary_sensor.fresco_auto_on_allowed_now", "binary_sensor.fresco_showing_art", "input_boolean.fresco_backlight_overridden",
+              "input_boolean.fresco_resume_pending", "input_number.fresco_manual_backlight"} - {e["entity"] for e in rows}), [])
+check("live panel has the app_id attribute row", any(e.get("attribute") == "app_id" for e in rows), True)
+check("live panel rows for scripts, automations, booleans and numbers are read-only (simple-entity: no run button or toggle)",
+      [e["entity"] for e in rows if e["entity"].split(".")[0] in ("script", "automation", "input_boolean", "input_number") and e.get("type") != "simple-entity"], [])
+md_dbg = [c for c in all_cards(dbg) if c["type"] == "markdown"]
+for c in md_dbg:
+    if "{{" in c["content"]:
+        env.from_string(c["content"])
+        check("screen-in-front markdown: placeholder when empty", "not asked yet" in render(c["content"], {"input_text.fresco_debug_screen": State("")}, at(12, 0)), True)
+        for blank in ("unknown", "unavailable"):
+            check(f"screen-in-front markdown: placeholder when {blank}", "not asked yet" in render(c["content"], {"input_text.fresco_debug_screen": State(blank)}, at(12, 0)), True)
+        check("screen-in-front markdown: shows the text", render(c["content"], {"input_text.fresco_debug_screen": State("12:00:00 hello")}, at(12, 0)), "12:00:00 hello")
+check("screen-in-front markdown uses the debug helper", any("input_text.fresco_debug_screen" in c["content"] for c in md_dbg), True)
+check("every procedure has a description (markdown) on the Debug tab",
+      [w for w in ("Show what is in front now", "Read backlight from TV", "Start art, resume style", "Start art, takeover on", "Apply lux-driven backlight",
+                   "Set picture backlight to a test level", "Restore normal backlight", "Load defaults", "Motion on", "Off after stay-on time",
+                   "Restore normal backlight after art", "Set manual backlight", "Remember Gallery at shutdown", "Resume Gallery on power-on",
+                   "Wake TV", "Sleep TV", "HOME key", "Open Gallery", "The normal flow", "Traces") if not any(f"**{w}" in c["content"] for c in md_dbg)], [])
+check("Debug tab uses built-in cards only", sorted({c["type"] for c in all_cards(dbg)} - {"heading", "markdown", "tile", "entities", "logbook", "attribute", "simple-entity"}), [])
+check("Debug tab: only the load-defaults tile can overwrite settings",
+      sorted(t["perform_action"] for _, t in dbg_taps if "load_defaults" in t["perform_action"]), ["script.fresco_load_defaults"])
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

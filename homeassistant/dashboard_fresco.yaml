@@ -419,3 +419,771 @@ views:
                 text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
             grid_options:
               columns: 6
+
+  # ------------------------------------------------------------------ Debug
+  # Manual tests of every procedure the package has. Everything here acts on the real TV
+  # when pressed. Read-only tests first. Buttons that change the TV's power, or skip an
+  # automation's conditions, ask first. The debug scripts (script.fresco_debug_*) exist
+  # only for this tab: no automation uses them.
+  - title: Debug
+    path: debug
+    icon: mdi:bug-outline
+    type: sections
+    max_columns: 4
+    sections:
+      # ---- 1. Read-only tests
+      - type: grid
+        cards:
+          - type: heading
+            heading: Debug
+            heading_style: title
+            icon: mdi:bug-outline
+          - type: markdown
+            content: >-
+              **Every button on this tab acts on your real TV.** The read-only tests below
+              are safe. Buttons that turn the TV on or off, or skip an automation's
+              conditions, ask you to confirm first.
+
+
+              Scripts show **On** while they run and **Off** when idle. Automations show
+              **On** when enabled. After a press, check **What happened** (logbook) at the
+              bottom of this tab.
+          - type: heading
+            heading: Read-only tests (safe)
+            heading_style: subtitle
+            icon: mdi:eye-check-outline
+          - type: markdown
+            content: >-
+              **Show what is in front now.** Asks the TV over ADB which screen is in front
+              (`dumpsys activity activities | grep -m1 topResumedActivity`) and puts the
+              reply, with the time, in "Screen in front" on this tab. It only reads. Start
+              art, restore and the backlight script ask the TV this same question before
+              they act. Runs only when you press it.
+          - type: tile
+            entity: script.fresco_debug_show_screen
+            name: Show what is in front now
+            icon: mdi:television-guide
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_show_screen
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Read backlight from TV.** Reads the TV's picture backlight with the helper
+              program on the TV and moves the "Backlight now" slider to it (Control tab).
+              Reads only: "Set manual backlight" ignores the slider change while this runs.
+              Runs only when you press it.
+          - type: tile
+            entity: script.fresco_read_backlight
+            name: Read backlight from TV
+            icon: mdi:download
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_read_backlight
+            vertical: false
+            grid_options:
+              columns: full
+
+      # ---- 2. Live state
+      - type: grid
+        cards:
+          - type: heading
+            heading: Live state
+            heading_style: title
+            icon: mdi:eye-outline
+          - type: entities
+            title: TV, room and flags
+            show_header_toggle: false
+            entities:
+              - type: simple-entity
+                entity: media_player.family_room
+                name: TV
+              - type: attribute
+                entity: media_player.family_room
+                attribute: app_id
+                name: TV app_id
+              - entity: binary_sensor.sonoff_snzb_03pr2
+                name: Motion
+              - entity: sensor.sonoff_snzb_03pr2_illuminance
+                name: Room light
+              - entity: sensor.fresco_lux_smoothed
+                name: Room light, smoothed
+              - entity: sensor.fresco_backlight_level
+                name: Target backlight
+              - entity: binary_sensor.fresco_auto_on_allowed_now
+                name: Auto-on allowed now
+              - entity: binary_sensor.fresco_showing_art
+                name: Showing art
+              - type: simple-entity
+                entity: input_boolean.fresco_automation_enabled
+                name: Master switch (automation enabled)
+              - type: simple-entity
+                entity: input_boolean.fresco_backlight_overridden
+                name: Backlight is at an art level
+              - type: simple-entity
+                entity: input_boolean.fresco_resume_pending
+                name: Resume pending (Gallery was running at shutdown)
+              - type: simple-entity
+                entity: input_number.fresco_manual_backlight
+                name: TV backlight (as last read or set)
+          - type: markdown
+            title: Screen in front
+            content: >-
+              {% set t = states('input_text.fresco_debug_screen') %}{{ t if t not in ['', 'unknown', 'unavailable'] else '(not asked yet: press "Show what is in front now")' }}
+          - type: entities
+            title: Scripts (On = running, Off = idle)
+            show_header_toggle: false
+            entities:
+              - type: simple-entity
+                entity: script.fresco_start_art
+                name: Start art
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_apply_brightness
+                name: Apply lux-driven backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_set_picture_backlight
+                name: Set picture backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_restore_backlight
+                name: Restore normal backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_read_backlight
+                name: Read backlight from TV
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_load_defaults
+                name: Load defaults
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_show_screen
+                name: Debug - show what is in front
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_set_backlight
+                name: Debug - set backlight to test level
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_wake
+                name: Debug - wake TV
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_sleep
+                name: Debug - sleep TV
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_home
+                name: Debug - HOME key
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_back
+                name: Debug - BACK key
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_open_gallery
+                name: Debug - open Gallery
+                secondary_info: last-triggered
+          - type: entities
+            title: Automations (On = enabled)
+            show_header_toggle: false
+            entities:
+              - type: simple-entity
+                entity: automation.fresco_motion_on
+                name: Motion on
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_off_after_stay_on_time
+                name: Off after stay-on time
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_apply_scheduled_backlight
+                name: Apply lux-driven backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_restore_normal_backlight_after_art
+                name: Restore normal backlight after art
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_set_manual_backlight
+                name: Set manual backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_remember_gallery_at_shutdown
+                name: Remember Gallery at shutdown
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_resume_gallery_on_power_on
+                name: Resume Gallery on power-on
+                secondary_info: last-triggered
+
+      # ---- 3. Scripts
+      - type: grid
+        cards:
+          - type: heading
+            heading: Scripts (act on the TV)
+            heading_style: title
+            icon: mdi:script-text-play-outline
+          - type: markdown
+            content: >-
+              **Start art, resume style (takeover off).** Asks the TV what is in front and
+              takes one step at a time: Enter on a Gallery page, launch Gallery from the
+              home screen, and leave any other app alone. Then sets the lux-driven
+              backlight. Normally runs when the TV is switched on by hand and Gallery was
+              running at the last shutdown.
+          - type: tile
+            entity: script.fresco_start_art
+            name: Start art (takeover off)
+            icon: mdi:play-circle-outline
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_start_art
+              data:
+                takeover: false
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Start art, takeover on.** The same, but it also replaces whatever app is in
+              front. Normally runs after motion has just woken the TV.
+          - type: tile
+            entity: script.fresco_start_art
+            name: Start art (takeover ON, replaces the app in front)
+            icon: mdi:play-circle
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_start_art
+              data:
+                takeover: true
+              confirmation:
+                text: Start art and replace whatever is on the TV now?
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Apply lux-driven backlight.** Sends "Target backlight" to the TV, but only
+              while Gallery's slideshow or the screensaver is in front; otherwise it does
+              nothing. Normally runs 10 s after the target changes, and at the end of
+              start art.
+          - type: tile
+            entity: script.fresco_apply_brightness
+            name: Apply lux-driven backlight (only while art is in front)
+            icon: mdi:brightness-auto
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_apply_brightness
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Set picture backlight to a test level.** Sends the level below to the TV's
+              picture backlight whatever is in front, and marks it as away from normal.
+              Put it back with "Restore normal backlight". Normally the backlight is set
+              by the scripts above and the Backlight slider.
+          - type: tile
+            entity: input_number.fresco_debug_level
+            name: Test level
+            icon: mdi:brightness-percent
+            features:
+              - type: numeric-input
+                style: slider
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_debug_set_backlight
+            name: Set TV backlight to the test level
+            icon: mdi:brightness-6
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_set_backlight
+              confirmation:
+                text: Set the TV's picture backlight to the test level now?
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Restore normal backlight.** Puts the normal backlight back, but only if the
+              flag says the TV is at an art level, art is not starting, the TV is on and
+              art is not in front. Otherwise it does nothing. Normally runs 20 s after art
+              ends.
+          - type: tile
+            entity: script.fresco_restore_backlight
+            name: Restore normal backlight
+            icon: mdi:backup-restore
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_restore_backlight
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Load defaults (overwrites your settings).** Resets the quiet windows,
+              stay-on, lux and backlight settings, the art app list and the resume switch.
+              It never touches the master switch. Run once after installing.
+          - type: tile
+            entity: script.fresco_load_defaults
+            name: Load defaults (overwrites settings)
+            icon: mdi:restore-alert
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_load_defaults
+              confirmation:
+                text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
+            vertical: false
+            grid_options:
+              columns: full
+
+      # ---- 4. Automations
+      - type: grid
+        cards:
+          - type: heading
+            heading: Automations
+            heading_style: title
+            icon: mdi:robot-outline
+          - type: markdown
+            content: >-
+              **Run** starts the automation as if it had triggered, and its conditions still
+              apply: if one fails, nothing happens (see the trace for which). **Force**
+              skips the conditions and runs the actions.
+          - type: markdown
+            content: >-
+              **Motion on.** Normally runs when the Sonoff sensor reports motion. Needs: master
+              switch on, not inside a quiet window, and the TV really off. Then it wakes the
+              TV (Android TV Remote power-on plus ADB WAKEUP), waits up to 45 s for it,
+              settles 8 s and starts art with takeover.
+          - type: tile
+            entity: automation.fresco_motion_on
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_motion_on
+              data:
+                skip_condition: false
+              confirmation:
+                text: Run Motion on? If its conditions pass it wakes the TV and starts art.
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: automation.fresco_motion_on
+            name: Force (skip conditions)
+            icon: mdi:play-box-outline
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_motion_on
+              data:
+                skip_condition: true
+              confirmation:
+                text: Force Motion on? It wakes the TV and replaces whatever app is in front with art, even if someone is watching.
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: markdown
+            content: >-
+              **Off after stay-on time.** Normally checked every minute. Puts the TV to
+              sleep (ADB SLEEP) when the master switch is on, there has been no motion for
+              the stay-on time, the TV is on, and art or the home screen is in front. No
+              force button, on purpose: use "Sleep TV" under TV actions to test sleeping.
+          - type: tile
+            entity: automation.fresco_off_after_stay_on_time
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_off_after_stay_on_time
+              data:
+                skip_condition: false
+              confirmation:
+                text: Run Off after stay-on time? If its conditions pass, the TV goes to sleep now.
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Apply lux-driven backlight.** Normally runs when "Target backlight" changes:
+              waits 10 s, then runs the Apply script. Needs the master switch on. The
+              script itself still only acts while art is in front.
+          - type: tile
+            entity: automation.fresco_apply_scheduled_backlight
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_apply_scheduled_backlight
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: automation.fresco_apply_scheduled_backlight
+            name: Force (skip conditions)
+            icon: mdi:play-box-outline
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_apply_scheduled_backlight
+              data:
+                skip_condition: true
+              confirmation:
+                text: Force Apply lux-driven backlight? It skips the master switch check. The script still only acts while art is in front.
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: markdown
+            content: >-
+              **Restore normal backlight after art.** Normally runs 20 s after the TV's app
+              changes or the TV turns on, when the flag says the backlight is at an art
+              level and the master switch is on. Then it runs the Restore script, which
+              checks again that art is not in front.
+          - type: tile
+            entity: automation.fresco_restore_normal_backlight_after_art
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_restore_normal_backlight_after_art
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: automation.fresco_restore_normal_backlight_after_art
+            name: Force (skip conditions)
+            icon: mdi:play-box-outline
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_restore_normal_backlight_after_art
+              data:
+                skip_condition: true
+              confirmation:
+                text: Force Restore normal backlight after art? It skips the master switch and flag checks. The script still needs the flag on and art not in front.
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: markdown
+            content: >-
+              **Set manual backlight.** Normally runs when the "Backlight now" slider moves:
+              waits 2 s, asks the TV what is in front, then sets the backlight to the
+              slider value. It needs the slider's new value, which a button can't supply,
+              so Run normally stops at its condition. No force button. To test it, move
+              the slider below: that really sets the TV's backlight.
+          - type: tile
+            entity: automation.fresco_set_manual_backlight
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_set_manual_backlight
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_number.fresco_manual_backlight
+            name: Backlight now (REALLY sets the TV)
+            icon: mdi:brightness-percent
+            features:
+              - type: numeric-input
+                style: slider
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Remember Gallery at shutdown.** Normally runs when the TV goes from on to
+              off or unavailable: it records the time and whether Gallery or the screensaver
+              was in front, for resume. It reads the TV's previous state from its trigger,
+              which a button doesn't give, so Run normally stops at its condition. No force
+              button, on purpose: forcing would overwrite the recorded shutdown time.
+          - type: tile
+            entity: automation.fresco_remember_gallery_at_shutdown
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_remember_gallery_at_shutdown
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Resume Gallery on power-on.** Normally runs when the TV turns on from off
+              after a real shutdown, with resume enabled and Gallery running at that
+              shutdown. It clears the pending flag, waits for the home screen or Gallery,
+              and starts art without takeover. Run normally stops at the power-on
+              condition. Force skips it: it clears the pending flag and starts art, which
+              acts only from the home screen or a Gallery screen.
+          - type: tile
+            entity: automation.fresco_resume_gallery_on_power_on
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_resume_gallery_on_power_on
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: automation.fresco_resume_gallery_on_power_on
+            name: Force (skip conditions)
+            icon: mdi:play-box-outline
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_resume_gallery_on_power_on
+              data:
+                skip_condition: true
+              confirmation:
+                text: Force Resume Gallery? It clears the pending flag and may start Gallery if the TV is on the home screen or in Gallery.
+            vertical: false
+            grid_options:
+              columns: 6
+
+      # ---- 5. TV actions
+      - type: grid
+        cards:
+          - type: heading
+            heading: TV actions (one plain action each)
+            heading_style: title
+            icon: mdi:television-classic
+          - type: markdown
+            content: >-
+              Debug scripts, each one ADB or Android TV Remote action. Nothing runs them
+              but these buttons.
+          - type: markdown
+            content: >-
+              **Wake TV.** ADB WAKEUP (key 224). Does nothing if the TV is already awake or
+              ADB is unavailable. Motion on uses this plus the Remote's power-on.
+          - type: tile
+            entity: script.fresco_debug_wake
+            name: Wake TV (turns the TV on)
+            icon: mdi:television-play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_wake
+              confirmation:
+                text: Wake the TV now?
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Sleep TV.** ADB SLEEP (key 223), the key the off automation sends. The TV
+              turns off within about 3 s.
+          - type: tile
+            entity: script.fresco_debug_sleep
+            name: Sleep TV (turns the TV OFF)
+            icon: mdi:television-off
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_sleep
+              confirmation:
+                text: Turn the TV off now?
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **HOME key** and **BACK key** through the Android TV Remote. Start art uses
+              HOME to leave Gallery, and BACK (over ADB) to start the screensaver.
+          - type: tile
+            entity: script.fresco_debug_home
+            name: HOME key
+            icon: mdi:home-outline
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_home
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: tile
+            entity: script.fresco_debug_back
+            name: BACK key
+            icon: mdi:arrow-left
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_back
+            vertical: false
+            grid_options:
+              columns: 6
+          - type: markdown
+            content: >-
+              **Open Gallery.** Launches Gallery's first screen over ADB, the launch start
+              art uses from the home screen. It leaves whatever app is in front.
+          - type: tile
+            entity: script.fresco_debug_open_gallery
+            name: Open Gallery (leaves the current app)
+            icon: mdi:image-frame
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_open_gallery
+            vertical: false
+            grid_options:
+              columns: full
+
+      # ---- 6. What happened, and how it works
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: What happened (last 3 hours)
+            heading_style: title
+            icon: mdi:text-box-search-outline
+          - type: logbook
+            hours_to_show: 3
+            target:
+              entity_id:
+                - script.fresco_start_art
+                - script.fresco_apply_brightness
+                - script.fresco_set_picture_backlight
+                - script.fresco_restore_backlight
+                - script.fresco_read_backlight
+                - script.fresco_load_defaults
+                - script.fresco_debug_show_screen
+                - script.fresco_debug_set_backlight
+                - script.fresco_debug_wake
+                - script.fresco_debug_sleep
+                - script.fresco_debug_home
+                - script.fresco_debug_back
+                - script.fresco_debug_open_gallery
+                - automation.fresco_motion_on
+                - automation.fresco_off_after_stay_on_time
+                - automation.fresco_apply_scheduled_backlight
+                - automation.fresco_restore_normal_backlight_after_art
+                - automation.fresco_set_manual_backlight
+                - automation.fresco_remember_gallery_at_shutdown
+                - automation.fresco_resume_gallery_on_power_on
+                - media_player.family_room
+                - binary_sensor.sonoff_snzb_03pr2
+                - binary_sensor.fresco_showing_art
+                - binary_sensor.fresco_auto_on_allowed_now
+                - input_boolean.fresco_backlight_overridden
+                - input_boolean.fresco_resume_pending
+                - sensor.fresco_backlight_level
+                - input_text.fresco_debug_screen
+          - type: markdown
+            content: >-
+              **Traces.** The logbook says what ran and when. For why (which condition
+              stopped it, what each step did), open Settings > Automations & Scenes, pick
+              the automation or script, and choose **Traces** at the top right.
+
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: What these do
+            heading_style: title
+            icon: mdi:information-outline
+          - type: markdown
+            content: |-
+              **The normal flow**
+
+              1. **Motion.** The Sonoff sensor reports motion (it waits 60 s of quiet before it reports clear).
+              2. **Motion on** (master switch on, outside the quiet windows, TV off): wakes the TV and waits for it, then runs **Start art** with takeover.
+              3. **Start art** opens the art in the chosen app: Gallery's slideshow (asking the TV which screen is in front before each step), or the screensaver (HOME, then BACK until it shows). Then it applies the lux-driven backlight.
+              4. **The backlight follows the room light.** Smoothed lux gives "Target backlight" (a log curve between lux low and lux high, in steps of 5). When it changes, **Apply lux-driven backlight** waits 10 s and sets the TV, but only while art is in front.
+              5. **Off after stay-on time.** Every minute: no motion for the stay-on time, TV on, and art or the home screen in front, then ADB SLEEP.
+              6. **Restore normal backlight.** 20 s after the app changes or the TV turns on, if the backlight is at an art level and art is gone, the normal backlight comes back.
+              7. **Remember Gallery** records, at each shutdown, whether art was running. **Resume** uses that when the TV is switched on again by hand and starts art again.
+
+              The master switch stops everything except the shutdown record and the manual backlight slider. Quiet windows only stop motion from turning the TV on.
