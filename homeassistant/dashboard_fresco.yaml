@@ -4,6 +4,8 @@
 # Raw configuration editor, replace everything with this file, Save. (Or over the websocket:
 # {type: 'lovelace/config/save', url_path: 'fresco-art', config: <this file as JSON>}.)
 # Entities come from packages/fresco_art.yaml, the Sonoff SNZB-03PR2 and media_player.family_room.
+# Sensor health (sensor.fresco_health_status) shows on Control and Status; the alert switch and
+# thresholds are on Status ("Sensor alerts"); the test-alert button is on Debug.
 # Built-in cards only. Sections views wrap to one column on a phone, so the first section
 # (the everyday controls) is what you see first there.
 views:
@@ -104,6 +106,16 @@ views:
             entity: binary_sensor.fresco_auto_on_allowed_now
             name: Motion may turn TV on
             icon: mdi:clock-check-outline
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: sensor.fresco_health_status
+            name: Sensor health (battery)
+            icon: mdi:heart-pulse
+            state_content:
+              - state
+              - battery
             vertical: false
             grid_options:
               columns: full
@@ -370,8 +382,15 @@ views:
                 name: Backlight is at an art level
               - entity: input_boolean.fresco_resume_pending
                 name: Gallery was running at last shutdown
+              - entity: sensor.fresco_health_status
+                name: Sensor health
               - entity: sensor.sonoff_snzb_03pr2_battery
                 name: Sensor battery
+              - type: attribute
+                entity: sensor.fresco_health_status
+                attribute: hours_since_report
+                name: Hours since the sensor last reported
+                suffix: h
 
       - type: grid
         column_span: 2
@@ -400,6 +419,42 @@ views:
                 name: Room light
               - entity: sensor.fresco_backlight_level
                 name: Target backlight
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Sensor alerts
+            heading_style: title
+            icon: mdi:bell-ring-outline
+          - type: markdown
+            content: >-
+              You get a notification here and on your phone when the Sonoff sensor is
+              offline for 10 minutes, silent for longer than the hours below, or its
+              battery is low. One alert per problem, a reminder at most once a day, and a
+              short message when it is back. Switching alerts off does not stop the TV
+              automation.
+          - type: tile
+            entity: input_boolean.fresco_health_alerts_enabled
+            name: Sensor alerts (notifications)
+            icon: mdi:bell-ring-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_number.fresco_health_battery_low
+                name: Battery low below
+                icon: mdi:battery-low
+              - entity: input_number.fresco_health_battery_critical
+                name: Battery critical below
+                icon: mdi:battery-alert
+              - entity: input_number.fresco_health_silent_hours
+                name: Silent after (hours)
+                icon: mdi:timer-sand
 
       - type: grid
         column_span: 3
@@ -534,6 +589,18 @@ views:
               - type: simple-entity
                 entity: input_number.fresco_manual_backlight
                 name: TV backlight (as last read or set)
+              - entity: sensor.fresco_health_status
+                name: Sensor health
+              - type: attribute
+                entity: sensor.fresco_health_status
+                attribute: hours_since_report
+                name: Hours since the sensor last reported
+                suffix: h
+              - entity: binary_sensor.fresco_health_ok
+                name: Sensor health OK
+              - type: simple-entity
+                entity: input_boolean.fresco_health_alerts_enabled
+                name: Sensor alerts enabled
           - type: markdown
             title: Screen in front
             content: >-
@@ -594,6 +661,14 @@ views:
                 entity: script.fresco_debug_open_gallery
                 name: Debug - open Gallery
                 secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_health_notify
+                name: Send health alert (delivery)
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_debug_health_test
+                name: Debug - send TEST sensor alert
+                secondary_info: last-triggered
           - type: entities
             title: Automations (On = enabled)
             show_header_toggle: false
@@ -625,6 +700,14 @@ views:
               - type: simple-entity
                 entity: automation.fresco_resume_gallery_on_power_on
                 name: Resume Gallery on power-on
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_sensor_health_alert
+                name: Sensor health alert
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_sensor_health_recovery
+                name: Sensor health recovery
                 secondary_info: last-triggered
 
       # ---- 3. Scripts
@@ -1121,7 +1204,89 @@ views:
             grid_options:
               columns: full
 
-      # ---- 6. What happened, and how it works
+      # ---- 6. Sensor health
+      - type: grid
+        cards:
+          - type: heading
+            heading: Sensor health alerts
+            heading_style: title
+            icon: mdi:bell-ring-outline
+          - type: markdown
+            content: >-
+              **Send test alert.** Sends one clearly labelled TEST alert through the real
+              delivery path: a persistent notification in Home Assistant (bell icon in the
+              sidebar) and a push to your phone. The sensor is fine and nothing is
+              recorded, so real alerts are not affected. It also works with alerts
+              switched off. Asks first, because it pushes to your phone.
+          - type: tile
+            entity: script.fresco_debug_health_test
+            name: Send TEST alert (pushes to your phone)
+            icon: mdi:bell-alert-outline
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_debug_health_test
+              confirmation:
+                text: Send a TEST alert now? It creates a notification in Home Assistant and pushes one to your phone.
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Sensor health alert.** Normally runs when the light or motion entity has
+              been unavailable for 10 minutes, when the health status turns Silent, Battery
+              low or Battery critical, and every 5 minutes. It reads the status, and sends an
+              alert only if that problem has not been alerted in the last 24 hours. Run
+              does the same check now: if a real problem is open and due, it sends a real
+              alert. With nothing wrong it does nothing.
+          - type: tile
+            entity: automation.fresco_sensor_health_alert
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_sensor_health_alert
+              data:
+                skip_condition: false
+              confirmation:
+                text: Run the sensor health check now? If a real problem is open and due, it sends a real alert to your phone.
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Sensor health recovery.** Normally runs when the status or battery changes
+              and every 5 minutes. When an offline or silent problem has cleared it sends
+              one "sensor is back" message, dismisses the alert and resets its sent time.
+              Battery alerts clear 5 points above their limit.
+          - type: tile
+            entity: automation.fresco_sensor_health_recovery
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_sensor_health_recovery
+              data:
+                skip_condition: false
+              confirmation:
+                text: Run the sensor health recovery check now? If an alert has cleared, it sends a "sensor is back" message to your phone.
+            vertical: false
+            grid_options:
+              columns: full
+
+      # ---- 7. What happened, and how it works
       - type: grid
         column_span: 2
         cards:
@@ -1146,6 +1311,11 @@ views:
                 - script.fresco_debug_home
                 - script.fresco_debug_back
                 - script.fresco_debug_open_gallery
+                - script.fresco_health_notify
+                - script.fresco_debug_health_test
+                - automation.fresco_sensor_health_alert
+                - automation.fresco_sensor_health_recovery
+                - sensor.fresco_health_status
                 - automation.fresco_motion_on
                 - automation.fresco_off_after_stay_on_time
                 - automation.fresco_apply_scheduled_backlight

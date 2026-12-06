@@ -121,8 +121,9 @@ print(f"  compiled {count} templates, {sum(1 for x in failures if x.startswith('
 
 # ---------------------------------------------------------------- 3. simulate
 class State:
-    def __init__(self, state, attributes=None, last_changed=None):
+    def __init__(self, state, attributes=None, last_changed=None, last_reported=None):
         self.state, self.attributes, self.last_changed = state, attributes or {}, last_changed
+        self.last_reported = last_reported
 
 
 class StatesProxy:
@@ -569,7 +570,10 @@ check("values set", got_vals, {
     "input_number.fresco_stay_on": 15.0, "input_number.fresco_lux_low": 10.0, "input_number.fresco_lux_high": 500.0,
     "input_number.fresco_backlight_min": 0.0, "input_number.fresco_backlight_max": 100.0, "input_number.fresco_normal_backlight": 70.0,
     "input_text.fresco_art_app_ids": "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui",
-    "input_boolean.fresco_resume_enabled": True})
+    "input_boolean.fresco_resume_enabled": True,
+    "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
+    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
+    **{f"input_number.fresco_health_{k}_sent": 0.0 for k in ("offline", "silent", "battery_low", "battery_critical")}})
 check("defaults script never touches the master switch", "fresco_automation_enabled" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 check("defaults script leaves the manual slider alone", "fresco_manual_backlight" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 
@@ -659,13 +663,13 @@ check("dashboard: custom cards are not used", [c["type"] for c in all_cards(dd) 
 check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
       sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
 pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))
-check("every fresco_ entity named in the package exists (quiet-window names are built in a loop)", sorted(e for e in pk if e not in known and not e.endswith("fresco_quiet")), [])
+check("every fresco_ entity named in the package exists (quiet-window names are built in a loop)", sorted(e for e in pk if e not in known and not e.endswith(("fresco_quiet", "_"))), [])
 
 print("\n3o. Debug tab and debug scripts")
 dbg = views[4]
 check("Debug view: title, path, sections", (dbg["title"], dbg["path"], dbg["type"]), ("Debug", "debug", "sections"))
 DSCR = {k: v for k, v in a["script"].items() if k.startswith("fresco_debug_")}
-check("debug scripts present", sorted(DSCR), sorted("fresco_debug_" + n for n in ("show_screen", "set_backlight", "wake", "sleep", "home", "back", "open_gallery")))
+check("debug scripts present", sorted(DSCR), sorted("fresco_debug_" + n for n in ("show_screen", "set_backlight", "wake", "sleep", "home", "back", "open_gallery", "health_test")))
 check("debug helpers present, ids prefixed fresco_debug_ (level 0-100, screen text max 255)",
       (a["input_number"]["fresco_debug_level"]["min"], a["input_number"]["fresco_debug_level"]["max"], a["input_text"]["fresco_debug_screen"]["max"]), (0, 100, 255))
 # Every template in every debug script renders without error.
@@ -756,10 +760,13 @@ check("every script has a button on the Debug tab", sorted(SCRIPTS_ON_TAB - set(
 check("fresco_start_art has both takeover variants", sorted(str(t["data"]["takeover"]) for _, t in by_action["script.fresco_start_art"]), ["False", "True"])
 AUTOS = ["automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time", "automation.fresco_apply_scheduled_backlight",
          "automation.fresco_restore_normal_backlight_after_art", "automation.fresco_remember_gallery_at_shutdown",
-         "automation.fresco_resume_gallery_on_power_on", "automation.fresco_set_manual_backlight"]
+         "automation.fresco_resume_gallery_on_power_on", "automation.fresco_set_manual_backlight",
+         "automation.fresco_sensor_health_alert", "automation.fresco_sensor_health_recovery"]
 trig = {}
 for card, t in by_action["automation.trigger"]:
     trig.setdefault(t["target"]["entity_id"], []).append(t["data"]["skip_condition"])
+check("health automations have no Force button (a force would not skip the 'due' check, so it adds nothing)",
+      [e for e in ("automation.fresco_sensor_health_alert", "automation.fresco_sensor_health_recovery") if True in trig.get(e, [])], [])
 check("every automation has a Run button (skip_condition false)", sorted(e for e in AUTOS if False not in trig.get(e, [])), [])
 check("only these automations have a Force button", sorted(e for e, v in trig.items() if True in v),
       sorted(["automation.fresco_motion_on", "automation.fresco_apply_scheduled_backlight",
@@ -771,9 +778,11 @@ unconf = []
 for card, t in dbg_taps:
     pa = t["perform_action"]
     risky = (pa in ("script.fresco_debug_sleep", "script.fresco_debug_wake", "script.fresco_debug_set_backlight", "script.fresco_load_defaults")
+             or pa == "script.fresco_debug_health_test"
              or (pa == "script.fresco_start_art" and t["data"]["takeover"] is True)
              or (pa == "automation.trigger" and (t["data"]["skip_condition"] is True
-                                                 or t["target"]["entity_id"] in ("automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time"))))
+                                                 or t["target"]["entity_id"] in ("automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time",
+                                                                                   "automation.fresco_sensor_health_alert", "automation.fresco_sensor_health_recovery"))))
     if risky and not t.get("confirmation", {}).get("text"):
         unconf.append((pa, card.get("name")))
 check("sleep, wake, test backlight, load defaults, takeover start, every force and motion-on/off run have a confirmation", unconf, [])
@@ -808,10 +817,353 @@ check("every procedure has a description (markdown) on the Debug tab",
       [w for w in ("Show what is in front now", "Read backlight from TV", "Start art, resume style", "Start art, takeover on", "Apply lux-driven backlight",
                    "Set picture backlight to a test level", "Restore normal backlight", "Load defaults", "Motion on", "Off after stay-on time",
                    "Restore normal backlight after art", "Set manual backlight", "Remember Gallery at shutdown", "Resume Gallery on power-on",
-                   "Wake TV", "Sleep TV", "HOME key", "Open Gallery", "The normal flow", "Traces") if not any(f"**{w}" in c["content"] for c in md_dbg)], [])
+                   "Wake TV", "Sleep TV", "HOME key", "Open Gallery", "The normal flow", "Traces",
+                   "Send test alert", "Sensor health alert", "Sensor health recovery") if not any(f"**{w}" in c["content"] for c in md_dbg)], [])
 check("Debug tab uses built-in cards only", sorted({c["type"] for c in all_cards(dbg)} - {"heading", "markdown", "tile", "entities", "logbook", "attribute", "simple-entity"}), [])
 check("Debug tab: only the load-defaults tile can overwrite settings",
       sorted(t["perform_action"] for _, t in dbg_taps if "load_defaults" in t["perform_action"]), ["script.fresco_load_defaults"])
+
+
+print("\n3p. Sensor health: status sensor, alert triggers, reminders, messages, delivery, recovery")
+import ast
+
+HNOW = at(12, 0)
+LUXE, MOT, BAT = "sensor.sonoff_snzb_03pr2_illuminance", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_battery"
+HSTAT = "sensor.fresco_health_status"
+status_ent = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco health status")
+st_t = status_ent["state"]
+ok_ent = next(e for g in a["template"] for e in g.get("binary_sensor", []) if e["name"] == "Fresco health ok")
+KINDS = ("offline", "silent", "battery_low", "battery_critical")
+KIND_OF = {"Offline": "offline", "Silent": "silent", "Battery low": "battery_low", "Battery critical": "battery_critical"}
+
+
+def hstore(lux_age=0.1, mot_age=0.1, bat_age=0.1, batt="100.0", lux="21", mot="off", limit="6", low="20", crit="10"):
+    """The sensor's three entities (ages in hours since last_reported) and the three threshold helpers."""
+    s_ = {LUXE: State(lux, last_reported=HNOW - timedelta(hours=lux_age)),
+          MOT: State(mot, last_reported=HNOW - timedelta(hours=mot_age)),
+          BAT: State(batt, last_reported=HNOW - timedelta(hours=bat_age))}
+    for k, v in (("silent_hours", limit), ("battery_low", low), ("battery_critical", crit)):
+        if v is not None:
+            s_[f"input_number.fresco_health_{k}"] = State(v)
+    return s_
+
+
+def hstatus(**kw):
+    return render(st_t, hstore(**kw), HNOW)
+
+
+check("status: a fresh report, battery 100 -> OK", hstatus(), "OK")
+check("status: the newest of the three reports counts (light 7 h old, motion 7 h, battery fresh) -> OK",
+      hstatus(lux_age=7, mot_age=7, bat_age=0.5), "OK")
+check("status: light 7 h, motion 9 h, battery 8 h old (all quiet) -> Silent", hstatus(lux_age=7, mot_age=9, bat_age=8), "Silent")
+check("status: report 5.9 h old -> OK (limit 6 h)", hstatus(lux_age=5.9, mot_age=5.9, bat_age=5.9), "OK")
+check("status: report 6.1 h old -> Silent", hstatus(lux_age=6.1, mot_age=6.1, bat_age=6.1), "Silent")
+check("status: limit edited to 3 h, 4 h old -> Silent", hstatus(lux_age=4, mot_age=4, bat_age=4, limit="3"), "Silent")
+check("status: limit edited to 12 h, 7 h old -> OK", hstatus(lux_age=7, mot_age=7, bat_age=7, limit="12"), "OK")
+check("status: silent-hours helper unset -> 6 h default (7 h old is Silent)", hstatus(lux_age=7, mot_age=7, bat_age=7, limit=None), "Silent")
+check("status: silent-hours helper unset -> 5 h old is OK", hstatus(lux_age=5, mot_age=5, bat_age=5, limit=None), "OK")
+for b, want in (("25", "OK"), ("20", "OK"), ("19", "Battery low"), ("10", "Battery low"), ("9", "Battery critical"), ("0", "Battery critical"),
+                ("100", "OK"), ("100.0", "OK"), ("unavailable", "OK"), ("unknown", "OK"), ("", "OK")):
+    check(f"status: battery {b!r}, fresh reports", hstatus(batt=b), want)
+check("status: battery 15 with low 30 -> Battery low", hstatus(batt="15", low="30"), "Battery low")
+check("status: battery 15 with critical 20 -> Battery critical", hstatus(batt="15", crit="20"), "Battery critical")
+check("status: thresholds unset -> 20 / 10 defaults (19 low, 9 critical, 25 ok)",
+      (hstatus(batt="19", low=None, crit=None), hstatus(batt="9", low=None, crit=None), hstatus(batt="25", low=None, crit=None)),
+      ("Battery low", "Battery critical", "OK"))
+check("status: silent beats a low battery", hstatus(lux_age=8, mot_age=8, bat_age=8, batt="5"), "Silent")
+check("status: light unavailable -> Offline", hstatus(lux="unavailable"), "Offline")
+check("status: motion unavailable -> Offline", hstatus(mot="unavailable"), "Offline")
+check("status: offline beats silent and battery", hstatus(lux="unavailable", lux_age=9, mot_age=9, bat_age=9, batt="3"), "Offline")
+check("status: motion 'on' (no report for hours otherwise) is fine", hstatus(mot="on"), "OK")
+check("status: light 'unknown' is not offline (only unavailable is)", hstatus(lux="unknown"), "OK")
+check("status: none of the three entities exist -> OK, no error", render(st_t, {}, HNOW), "OK")
+check("status: battery entity missing, others fresh -> OK",
+      render(st_t, {k: v for k, v in hstore().items() if k != BAT}, HNOW), "OK")
+check("status: hours_since_report attribute", render(status_ent["attributes"]["hours_since_report"], hstore(lux_age=7, mot_age=9, bat_age=8), HNOW), "7.0")
+check("status: hours_since_report with nothing known is 0", render(status_ent["attributes"]["hours_since_report"], {}, HNOW), "0")
+check("status: battery attribute text", [render(status_ent["attributes"]["battery"], hstore(batt=b), HNOW) for b in ("100.0", "18.4", "unavailable")],
+      ["100 %", "18 %", "n/a"])
+check("health ok sensor is on only for OK", [render(ok_ent["state"], {HSTAT: State(v)}, HNOW) for v in ("OK", "Offline", "Silent", "Battery low", "Battery critical")],
+      ["True", "False", "False", "False", "False"])
+check("health sensors have unique ids", (status_ent["unique_id"], ok_ent["unique_id"]), ("fresco_health_status", "fresco_health_ok"))
+
+# ---- helpers
+HI = a["input_number"]
+check("helpers: silent hours 1-72 h, battery low and critical 1-100 %, no initial",
+      [(HI[k]["min"], HI[k]["max"], HI[k]["unit_of_measurement"], "initial" in HI[k]) for k in ("fresco_health_silent_hours", "fresco_health_battery_low", "fresco_health_battery_critical")],
+      [(1, 72, "h", False), (1, 100, "%", False), (1, 100, "%", False)])
+check("helpers: alerts switch exists with no initial", ("fresco_health_alerts_enabled" in a["input_boolean"], "initial" in a["input_boolean"]["fresco_health_alerts_enabled"]), (True, False))
+check("helpers: four sent-time input_numbers (epoch seconds, minimum 0 = none, no initial), no health input_datetime",
+      (sorted((k, v["min"], "initial" in v) for k, v in HI.items() if k.endswith("_sent")),
+       [k for k in a["input_datetime"] if "health" in k]),
+      (sorted((f"fresco_health_{k}_sent", 0, False) for k in KINDS), []))
+check("the sent-time maximum is beyond year 2100 (epoch seconds fit)", [HI[f"fresco_health_{k}_sent"]["max"] > 4102444800 - 1 for k in KINDS], [True] * 4)
+dflt = yaml.safe_dump(a["script"]["fresco_load_defaults"])
+check("defaults script sets the alerts switch on and never turns it off",
+      ("input_boolean.turn_on" in [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"],
+       [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"]),
+      (True, ["input_boolean.turn_on"]))
+check("defaults script resets all four sent-time helpers to 0 (no alert open)",
+      sorted(k for k, v in got_vals.items() if k.endswith("_sent") and v == 0.0), sorted(f"input_number.fresco_health_{k}_sent" for k in KINDS))
+check("defaults script still never touches the master switch", "fresco_automation_enabled" in dflt, False)
+
+# ---- alert automation: triggers
+al = auto("Fresco - Sensor Health Alert")
+rc = auto("Fresco - Sensor Health Recovery")
+
+
+def minutes(hms):
+    h_, m_, s_ = (int(x) for x in hms.split(":"))
+    return h_ * 60 + m_ + s_ / 60
+
+
+offs = [t for t in al["triggers"] if t.get("id") == "offline"]
+check("offline triggers: light and motion, state trigger to unavailable",
+      sorted((t["trigger"], t["entity_id"], t["to"]) for t in offs),
+      sorted([("state", LUXE, "unavailable"), ("state", MOT, "unavailable")]))
+check("offline triggers wait at least 10 minutes (for:), so a ZHA blip or restart is no alert", [minutes(t["for"]) >= 10 for t in offs], [True, True])
+check("offline triggers ignore a change from unavailable or unknown (restart / unavailable to unavailable)",
+      [sorted(t["not_from"]) for t in offs], [["unavailable", "unknown"]] * 2)
+check("other triggers: status change to Silent / Battery low / Battery critical, and a 5 minute sweep",
+      [(t["trigger"], sorted(t["to"]) if "to" in t else t["minutes"]) for t in al["triggers"] if t.get("id") != "offline"],
+      [("state", ["Battery critical", "Battery low", "Silent"]), ("time_pattern", "/5")])
+check("every status value the trigger names is one the sensor can produce",
+      sorted(set(next(t for t in al["triggers"] if t.get("id") == "status")["to"]) - {"Offline", "Silent", "Battery low", "Battery critical", "OK"}), [])
+check("alert is gated on the alerts switch only (never on the master switch)",
+      ([c["entity_id"] for c in al["conditions"]], "fresco_automation_enabled" in yaml.safe_dump([al, rc, a["script"]["fresco_health_notify"], a["script"]["fresco_debug_health_test"]])),
+      (["input_boolean.fresco_health_alerts_enabled"], False))
+check("recovery is not gated (resets and dismissals run even with alerts off)", "conditions" in rc, False)
+check("health automations and scripts never touch the TV",
+      [w for w in ("media_player", "androidtv", "remote.", "adb_command", "set_picture_backlight") if w in yaml.safe_dump([al, rc, a["script"]["fresco_health_notify"], a["script"]["fresco_debug_health_test"]])], [])
+check("both health automations queue and ignore overflow", [(x["mode"], x["max_exceeded"]) for x in (al, rc)], [("queued", "silent")] * 2)
+
+
+# ---- alert automation: which problem, and is an alert due (never alerted / 24 h reminder)
+def evalvars(vars_, store, now_, **ctx0):
+    ctx = dict(ctx0)
+    for k, v in vars_.items():
+        if isinstance(v, str) and ("{{" in v or "{%" in v):
+            out = render(v, store, now_, **ctx)
+            try:
+                val = ast.literal_eval(out)
+            except (ValueError, SyntaxError):
+                val = out
+        else:
+            val = v
+        ctx[k] = val
+    return ctx
+
+
+def dstore(**sent_hours_ago):
+    """The four sent-time helpers: epoch seconds, 0.0 = never (a new input_number starts at its minimum, 0)."""
+    d = {}
+    for k in KINDS:
+        h_ = sent_hours_ago.get(k)
+        d[f"input_number.fresco_health_{k}_sent"] = State("0.0" if h_ is None else str(float(int(HNOW.timestamp() - h_ * 3600))))
+    return d
+
+
+def due(status, trig="sweep", status_age_min=60, batt="18", **sent):
+    st_ = dstore(**sent)
+    st_[HSTAT] = State(status, last_changed=HNOW - timedelta(minutes=status_age_min))
+    st_[BAT] = State(batt)
+    ctx = evalvars(al["actions"][0]["variables"], st_, HNOW, trigger={"id": trig})
+    return ctx["kind"], ctx["due"]
+
+
+check("OK status: no kind, nothing due", due("OK"), ("", False))
+for status, kind in KIND_OF.items():
+    check(f"{status}: first time -> due", due(status), (kind, True))
+    check(f"{status}: alerted 1 h ago -> not due (never twice in a row)", due(status, **{kind: 1}), (kind, False))
+    check(f"{status}: alerted 23.9 h ago -> not due", due(status, **{kind: 23.9}), (kind, False))
+    check(f"{status}: alerted exactly 24 h ago -> reminder due", due(status, **{kind: 24}), (kind, True))
+    check(f"{status}: alerted 30 h ago -> reminder due", due(status, **{kind: 30}), (kind, True))
+check("a different problem is not blocked by an earlier alert (Silent after Offline 1 h ago)", due("Silent", offline=1), ("silent", True))
+check("critical battery alerts even though the low alert went out 1 h ago", due("Battery critical", battery_low=1), ("battery_critical", True))
+check("sweep finds Offline after 5 min only -> not yet (needs 10 min)", due("Offline", status_age_min=5), ("offline", False))
+check("sweep finds Offline after 11 min -> due (catches an outage across an HA restart)", due("Offline", status_age_min=11), ("offline", True))
+check("the 10 minute trigger itself is trusted even if the status is 9 s younger", due("Offline", trig="offline", status_age_min=0.15), ("offline", True))
+check("the 10 minute trigger finding the sensor back (OK) does nothing", due("OK", trig="offline"), ("", False))
+check("silent from the status trigger needs no age", due("Silent", trig="status", status_age_min=0.1), ("silent", True))
+check("reminder interval is 24 hours", al["actions"][0]["variables"]["remind_hours"], 24)
+check("the due check is a top-level condition (a gate, not inside an if)",
+      [x for x in al["actions"][:3] if x.get("condition") == "template" and x["value_template"] == "{{ due }}"] != [], True)
+# the Silent problem seen at HA start: the sensor 'last_reported' resets at start, so the clock restarts then (documented)
+
+# ---- alert automation: messages and notification ids per alert type
+vars2 = al["actions"][2]["variables"]
+check("alert actions are: variables, due gate, variables (texts), notify", [next(iter(x)) for x in al["actions"]], ["variables", "condition", "variables", "action"])
+
+
+def texts(kind, batt="18.4", hours="7.2", limit="6", low="20", crit="10"):
+    st_ = hstore(batt=batt, limit=limit, low=low, crit=crit)
+    st_[HSTAT] = State("x", {"hours_since_report": float(hours)})
+    st_[BAT] = State(batt)
+    return evalvars(vars2, st_, HNOW, kind=kind)
+
+
+T = {k: texts(k) for k in KINDS}
+T["battery_critical"] = texts("battery_critical", batt="8.2")
+check("message templates render with no error and nothing is left unrendered",
+      [(k, "{{" in v["message"] or "{%" in v["message"] or v["message"].strip() == "" or v["title"] == "") for k, v in T.items()],
+      [(k, False) for k in KINDS])
+check("titles", {k: v["title"] for k, v in T.items()},
+      {"offline": "Fresco sensor OFFLINE", "silent": "Fresco sensor SILENT", "battery_low": "Fresco sensor battery low", "battery_critical": "Fresco sensor battery CRITICAL"})
+check("offline message says what is affected and what to do",
+      all(w in T["offline"]["message"] for w in ("over 10 minutes", "TV will not wake", "backlight", "Check the sensor's battery", "ZHA")), True)
+check("silent message: hours, limit, what is affected, what to do",
+      all(w in T["silent"]["message"] for w in ("7.2 hours", "limit is 6", "still shows as available", "TV may not wake", "Press the sensor's button")), True)
+check("battery low message: level, limit, what to do", all(w in T["battery_low"]["message"] for w in ("at 18 %", "below 20 %", "Replace the battery soon")), True)
+check("battery critical message: stronger, level, limit, what to do",
+      all(w in T["battery_critical"]["message"] for w in ("CRITICAL at 8 %", "below 10 %", "Replace the battery now")), True)
+check("battery messages follow edited thresholds (low 30, critical 15)",
+      ("below 30 %" in texts("battery_low", low="30")["message"], "below 15 %" in texts("battery_critical", batt="9", crit="15")["message"]), (True, True))
+check("silent message follows the edited limit (12 h)", "limit is 12" in texts("silent", limit="12", hours="13.0")["message"], True)
+check("the four messages are all different", len({v["message"] for v in T.values()}), 4)
+check("notification ids are per alert type (battery low and critical share one so critical replaces low)",
+      {k: v["notification_id"] for k, v in T.items()},
+      {"offline": "fresco_health_offline", "silent": "fresco_health_silent", "battery_low": "fresco_health_battery", "battery_critical": "fresco_health_battery"})
+check("offline, silent, battery and test/back ids all differ",
+      len({"fresco_health_offline", "fresco_health_silent", "fresco_health_battery", "fresco_health_back", "fresco_health_test"}), 5)
+call = al["actions"][3]
+check("alert hands everything to the one delivery script", (call["action"], sorted(call["data"])), ("script.fresco_health_notify", ["kind", "message", "notification_id", "title"]))
+
+# ---- delivery script
+nt = a["script"]["fresco_health_notify"]
+nseq = nt["sequence"]
+pn = [x for x in nseq if x.get("action") == "persistent_notification.create"]
+push = [x for x in nseq if str(x.get("action", "")).startswith("notify.")]
+check("delivery: one persistent notification and one push", (len(pn), len(push)), (1, 1))
+check("delivery: push goes through notify.mobile_app_pixel_9a with continue_on_error", [(x["action"], x.get("continue_on_error")) for x in push],
+      [("notify.mobile_app_pixel_9a", True)])
+check("delivery: the persistent notification is created before the push", nseq.index(pn[0]) < nseq.index(push[0]), True)
+check("delivery: the persistent notification does not use continue_on_error (it is the one that must work)", "continue_on_error" in pn[0], False)
+check("delivery: persistent notification id comes from notification_id; the push tag is the same id (a repeat replaces)",
+      (render(pn[0]["data"]["notification_id"], {}, HNOW, notification_id="fresco_health_silent"),
+       render(push[0]["data"]["data"]["tag"], {}, HNOW, notification_id="fresco_health_silent")), ("fresco_health_silent", "fresco_health_silent"))
+check("delivery: title and message reach both",
+      [(render(x["data"]["title"], {}, HNOW, title="T1"), render(x["data"]["message"], {}, HNOW, message="M1")) for x in (pn[0], push[0])],
+      [("T1", "M1")] * 2)
+check("delivery: queued so two alerts never interleave", (nt["mode"], nt["max"]), ("queued", 5))
+mark = nseq[0]
+check("delivery: first step records the send time, only for the four kinds",
+      ([render(mark["if"][0]["value_template"], {}, HNOW, kind=k) for k in KINDS + ("", "test", "x")], render(mark["if"][0]["value_template"], {}, HNOW)),
+      (["True"] * 4 + ["False"] * 3, "False"))
+for k in KINDS:
+    tgt = render(mark["then"][0]["target"]["entity_id"], {}, HNOW, kind=k)
+    check(f"delivery: kind {k} records into an existing helper", (tgt, tgt.split(".", 1)[1] in a["input_number"]), (f"input_number.fresco_health_{k}_sent", True))
+check("delivery: the recorded send time is 'now' in epoch seconds, within the helper's range",
+      (mark["then"][0]["action"], render(mark["then"][0]["data"]["value"], {}, HNOW) == str(int(HNOW.timestamp()))), ("input_number.set_value", True))
+check("delivery: a recorded send time is above 0, so 'open' reads true",
+      float(render(mark["then"][0]["data"]["value"], {}, HNOW)) > 0, True)
+
+# ---- recovery
+rv = rc["actions"][0]["variables"]
+
+
+def recov(status="OK", batt="100.0", low="20", crit="10", alerts="on", **sent):
+    st_ = dstore(**sent)
+    st_.update({HSTAT: State(status), BAT: State(batt), "input_number.fresco_health_battery_low": State(low),
+                "input_number.fresco_health_battery_critical": State(crit), "input_boolean.fresco_health_alerts_enabled": State(alerts)})
+    ctx = evalvars(rv, st_, HNOW)
+    msg = render(rc["actions"][1]["if"][0]["value_template"], st_, HNOW, **ctx)
+    return {k: ctx[k] for k in ("offline_clear", "silent_clear", "low_clear", "crit_clear")}, msg
+
+
+NONE_ = {"offline_clear": False, "silent_clear": False, "low_clear": False, "crit_clear": False}
+check("recovery: nothing open -> nothing to do", recov(), (NONE_, "False"))
+check("recovery: offline alert open, status OK -> clears, one 'back' message", recov(offline=2), (dict(NONE_, offline_clear=True), "True"))
+check("recovery: offline alert open, still Offline -> stays", recov(status="Offline", offline=2), (NONE_, "False"))
+check("recovery: silent alert open, status OK -> clears, one 'back' message", recov(silent=2), (dict(NONE_, silent_clear=True), "True"))
+check("recovery: silent alert open, still Silent -> stays", recov(status="Silent", silent=2), (NONE_, "False"))
+check("recovery: offline alert open but status now Silent -> reset, but no 'back' message", recov(status="Silent", offline=2), (dict(NONE_, offline_clear=True), "False"))
+check("recovery: back message not sent when alerts are switched off (the reset still happens)", recov(alerts="off", offline=2), (dict(NONE_, offline_clear=True), "False"))
+check("recovery: both open and both clear -> still one message condition true", recov(offline=2, silent=2), (dict(NONE_, offline_clear=True, silent_clear=True), "True"))
+check("recovery: battery low open, 24 % -> stays (hysteresis)", recov(batt="24", battery_low=3), (NONE_, "False"))
+check("recovery: battery low open, 25 % -> clears quietly, no 'back' message", recov(batt="25", battery_low=3), (dict(NONE_, low_clear=True), "False"))
+check("recovery: battery low open, battery replaced (100) -> clears", recov(batt="100.0", battery_low=3), (dict(NONE_, low_clear=True), "False"))
+check("recovery: battery low open, battery unavailable -> stays", recov(batt="unavailable", battery_low=3), (NONE_, "False"))
+check("recovery: low limit edited to 30 -> clears at 35, not 34", (recov(batt="34", low="30", battery_low=3)[0]["low_clear"], recov(batt="35", low="30", battery_low=3)[0]["low_clear"]), (False, True))
+check("recovery: battery critical open, 14 % stays, 15 % clears", (recov(batt="14", battery_critical=3)[0]["crit_clear"], recov(batt="15", battery_critical=3)[0]["crit_clear"]), (False, True))
+check("recovery: critical clears at 15 while low (still open) stays until 25", recov(batt="16", battery_low=3, battery_critical=3), (dict(NONE_, crit_clear=True), "False"))
+acts = rc["actions"]
+check("recovery: back message goes through the delivery script with its own id and no sent-time record",
+      (acts[1]["then"][0]["action"], acts[1]["then"][0]["data"]["notification_id"], acts[1]["then"][0]["data"]["kind"], acts[1]["then"][0]["data"]["title"]),
+      ("script.fresco_health_notify", "fresco_health_back", "", "Fresco sensor is back"))
+check("recovery: back message is short (under 160 characters) and says what works again",
+      (len(acts[1]["then"][0]["data"]["message"]) < 160, "TV wakes on motion" in acts[1]["then"][0]["data"]["message"]), (True, True))
+resets = {}
+for blk in acts[2:]:
+    cond = blk["if"][0]["value_template"]
+    resets[cond] = ([x["data"]["notification_id"] for x in blk["then"] if x["action"] == "persistent_notification.dismiss"],
+                    [(x["target"]["entity_id"], x["data"]["value"]) for x in blk["then"] if x["action"] == "input_number.set_value"],
+                    [x.get("continue_on_error") for x in blk["then"] if x["action"] == "persistent_notification.dismiss"])
+check("recovery: each clear dismisses its own notification and resets its own sent time to 0 (critical only resets; low dismisses the shared battery notification)",
+      resets,
+      {"{{ offline_clear }}": (["fresco_health_offline"], [("input_number.fresco_health_offline_sent", 0)], [True]),
+       "{{ silent_clear }}": (["fresco_health_silent"], [("input_number.fresco_health_silent_sent", 0)], [True]),
+       "{{ crit_clear }}": ([], [("input_number.fresco_health_battery_critical_sent", 0)], []),
+       "{{ low_clear }}": (["fresco_health_battery"], [("input_number.fresco_health_battery_low_sent", 0)], [True])})
+check("recovery triggers: status change, battery change, 5 minute sweep",
+      [(t["trigger"], t.get("entity_id", t.get("minutes"))) for t in rc["triggers"]],
+      [("state", HSTAT), ("state", BAT), ("time_pattern", "/5")])
+
+# ---- every template in the new items renders without error
+hall = {**hstore(), **dstore(), HSTAT: State("Silent", {"hours_since_report": 7.2, "battery": "18 %"}, last_changed=HNOW - timedelta(minutes=30)),
+        "input_boolean.fresco_health_alerts_enabled": State("on")}
+bad_h = []
+n_h = 0
+for nm_, obj in (("alert", al), ("recovery", rc), ("notify", nt), ("test", a["script"]["fresco_debug_health_test"]), ("status", status_ent), ("ok", ok_ent)):
+    for pth, src in walk(obj, nm_):
+        try:
+            render(src, hall, HNOW, trigger={"id": "sweep"}, kind="silent", status="Silent", batt="18", notification_id="x", title="t", message="m", silent_h=7.2,
+                   battery_pct=18, sent=0, due=True, remind_hours=24, offline_old_enough=True, offline_clear=True, silent_clear=False, low_clear=False,
+                   crit_clear=False, offline_open=True, silent_open=False, low_open=False, crit_open=False)
+            n_h += 1
+        except Exception as e:  # noqa: BLE001
+            bad_h.append((pth, str(e)))
+check("every template in the health items renders without error", bad_h, [])
+print(f"  rendered {n_h} health templates")
+
+# ---- the debug test script
+ht = a["script"]["fresco_debug_health_test"]
+hts = ht["sequence"][0]
+check("test script goes through the same delivery script, with its own id and no sent-time record",
+      (hts["action"], hts["data"]["notification_id"], hts["data"]["kind"]), ("script.fresco_health_notify", "fresco_health_test", ""))
+check("test script: title and message are clearly labelled TEST",
+      (hts["data"]["title"].startswith("TEST"), "TEST" in render(hts["data"]["message"], {}, HNOW), "nothing needs doing" in render(hts["data"]["message"], {}, HNOW)), (True, True, True))
+check("test script is not referenced by any automation, template, or other script",
+      ("fresco_debug_health_test" in yaml.safe_dump(a["automation"]), "fresco_debug_health_test" in yaml.safe_dump(a["template"]),
+       [k for k, v in a["script"].items() if k != "fresco_debug_health_test" and "fresco_debug_health_test" in yaml.safe_dump(v)]),
+      (False, False, []))
+check("the delivery script is called only by the two health automations and the test script",
+      sorted({"alert" if "script.fresco_health_notify" in yaml.safe_dump(al) else "-", "recovery" if "script.fresco_health_notify" in yaml.safe_dump(rc) else "-",
+              "test" if "script.fresco_health_notify" in yaml.safe_dump(ht) else "-"}), ["alert", "recovery", "test"])
+check("no other automation uses the health items",
+      [x["alias"] for x in a["automation"] if x["alias"] not in (al["alias"], rc["alias"]) and ("fresco_health" in yaml.safe_dump(x))], [])
+check("existing automations were not touched: motion-on and off still gate on the master switch",
+      all("input_boolean.fresco_automation_enabled" in yaml.safe_dump(auto(n_)) for n_ in ("Fresco - Motion On", "Fresco - Off After Stay-On Time")), True)
+
+# ---- dashboard
+ctl_now = views[0]["sections"][1]["cards"]
+stat_cards = [c for sec in views[3]["sections"] for c in sec["cards"]]
+stat_ents = [e for c in stat_cards if c.get("type") == "entities" for e in c["entities"]]
+check("dashboard Control, Right now: Sensor health tile shows state and battery",
+      [(c["entity"], c["state_content"]) for c in ctl_now if c.get("entity") == HSTAT], [(HSTAT, ["state", "battery"])])
+check("health sensor exposes the attributes the dashboard shows", sorted(status_ent["attributes"]), ["battery", "hours_since_report"])
+check("dashboard Status: health row, battery row and hours-since-report row in the glance list",
+      sorted(((e.get("entity"), e.get("attribute") or "") for e in stat_ents if e.get("entity") in (HSTAT, BAT))),
+      sorted([(HSTAT, ""), (BAT, ""), (HSTAT, "hours_since_report")]))
+sa = next(sec for sec in views[3]["sections"] if any(c.get("heading") == "Sensor alerts" for c in sec["cards"]))["cards"]
+check("dashboard Status: Sensor alerts group has the switch and the three thresholds",
+      ([c["entity"] for c in sa if c.get("type") == "tile"], [e["entity"] for c in sa if c.get("type") == "entities" for e in c["entities"]]),
+      (["input_boolean.fresco_health_alerts_enabled"], ["input_number.fresco_health_battery_low", "input_number.fresco_health_battery_critical", "input_number.fresco_health_silent_hours"]))
+tt = next(c for c in all_cards(dbg) if c.get("entity") == "script.fresco_debug_health_test" and c.get("type") == "tile")
+check("dashboard Debug: Send test alert tile runs the test script behind a confirmation that says it pushes to the phone",
+      (tt["tap_action"]["perform_action"], "phone" in tt["tap_action"]["confirmation"]["text"]), ("script.fresco_debug_health_test", True))
+check("dashboard: the test script is only on the Debug tab", [v["title"] for v in views if "fresco_debug_health_test" in yaml.safe_dump(v)], ["Debug"])
+check("dashboard: every health entity shown exists (also covered by the all-entities check above)",
+      sorted(e for e in used if "health" in e and e not in known), [])
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

@@ -27,6 +27,15 @@
 #     They never turn it off and never set a level.
 #   - The TV turns off after "stay on" minutes without motion.
 #
+#   - Sensor health (fresco_health_*): the Sonoff sensor now provides both the motion that
+#     wakes the TV and the lux that sets the backlight, so a dead sensor fails silently.
+#     sensor.fresco_health_status says OK / Offline / Silent / Battery low / Battery
+#     critical. Two automations send ONE alert per problem (persistent notification plus a
+#     push to the phone through notify.mobile_app_pixel_9a), remind at most every 24 h,
+#     and send one "sensor is back" message when it clears. They watch only; they never
+#     touch the TV, so they run even with the master switch off. Silence them with
+#     input_boolean.fresco_health_alerts_enabled.
+#
 # Safety switches: input_boolean.fresco_automation_enabled stops every automation in
 # this file that acts on the TV. See PLAN.md "Rollback" for removing the package.
 #
@@ -55,6 +64,11 @@ input_boolean:
   fresco_quiet2_enabled:
     name: Fresco quiet window 2 enabled
     icon: mdi:sleep
+  fresco_health_alerts_enabled:
+    # Sensor-health alerts (persistent notification + phone push). Off = silent. No
+    # `initial:`; the defaults script switches it on. Independent of the master switch.
+    name: Fresco sensor alerts enabled
+    icon: mdi:bell-ring-outline
 
 input_datetime:
   # Internal: when the TV last went from on to off/unavailable (set by automation 4).
@@ -154,6 +168,60 @@ input_number:
     step: 1
     unit_of_measurement: "%"
     mode: slider
+  fresco_health_battery_low:
+    name: Fresco sensor battery low (alert below)
+    # The battery alert needs the sensor's battery below this; it clears 5 points above it.
+    # The defaults script sets 20.
+    min: 1
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+  fresco_health_battery_critical:
+    name: Fresco sensor battery critical (alert below)
+    # The stronger battery alert. The defaults script sets 10.
+    min: 1
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+  fresco_health_silent_hours:
+    name: Fresco sensor silent after (hours)
+    # The sensor still shows available but nothing at all (motion, light, battery) has been
+    # reported for this long. The defaults script sets 6.
+    min: 1
+    max: 72
+    step: 1
+    unit_of_measurement: h
+    mode: box
+  # Internal: when each sensor-health alert was last sent, in epoch seconds; 0 means "no
+  # alert is open". The delivery script writes it, the recovery automation resets it to 0,
+  # and a new helper without `initial:` starts at its minimum, 0. (An input_datetime would
+  # start at today 00:00 and wrongly look like a recent alert.)
+  fresco_health_offline_sent:
+    name: Fresco health offline alert sent (epoch s, 0 = none)
+    min: 0
+    max: 4102444800
+    step: 1
+    mode: box
+  fresco_health_silent_sent:
+    name: Fresco health silent alert sent (epoch s, 0 = none)
+    min: 0
+    max: 4102444800
+    step: 1
+    mode: box
+  fresco_health_battery_low_sent:
+    name: Fresco health battery low alert sent (epoch s, 0 = none)
+    min: 0
+    max: 4102444800
+    step: 1
+    mode: box
+  fresco_health_battery_critical_sent:
+    name: Fresco health battery critical alert sent (epoch s, 0 = none)
+    min: 0
+    max: 4102444800
+    step: 1
+    mode: box
   fresco_debug_level:
     name: Fresco debug test level
     # Debug tab only: the level script.fresco_debug_set_backlight sends to the TV. Nothing
@@ -269,6 +337,57 @@ template:
             {% set v = ((mn + (mx - mn) * t) / 5) | round(0) * 5 %}
             {{ [[v, [mn, mx] | min] | max, [mn, mx] | max] | min | int }}
           {% endif %}
+
+  # -------------------------------------------------------------------------
+  # Sensor health: one word for the Sonoff SNZB-03PR2, most serious first.
+  #   Offline          the light or the motion entity is unavailable (shown at once; the
+  #                    alert waits 10 minutes)
+  #   Silent           still available, but none of its three entities (motion, light,
+  #                    battery) has REPORTED for more than "silent after" hours. last_reported
+  #                    is used, not last_changed, because a steady lux (a dark night) is
+  #                    a report that changes nothing
+  #   Battery critical battery below the critical limit (default 10 %)
+  #   Battery low      battery below the low limit (default 20 %)
+  #   OK               none of the above. An unavailable battery reading is not a problem
+  #                    by itself.
+  # Attributes: hours_since_report, battery (text for the dashboard).
+  # -------------------------------------------------------------------------
+  - sensor:
+      - name: Fresco health status
+        unique_id: fresco_health_status
+        icon: mdi:heart-pulse
+        state: >
+          {% if is_state('sensor.sonoff_snzb_03pr2_illuminance', 'unavailable')
+                or is_state('binary_sensor.sonoff_snzb_03pr2', 'unavailable') %}Offline
+          {% else %}
+            {% set ts = [states.sensor.sonoff_snzb_03pr2_illuminance, states.binary_sensor.sonoff_snzb_03pr2,
+                         states.sensor.sonoff_snzb_03pr2_battery] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
+            {% set age = ((now() - (ts | max)).total_seconds() / 3600) if ts else 0 %}
+            {% set limit = [states('input_number.fresco_health_silent_hours') | float(6), 1] | max %}
+            {% set batt = states('sensor.sonoff_snzb_03pr2_battery') %}
+            {% set low = states('input_number.fresco_health_battery_low') | float(20) %}
+            {% set crit = states('input_number.fresco_health_battery_critical') | float(10) %}
+            {% if age > limit %}Silent
+            {% elif batt | is_number and batt | float < crit %}Battery critical
+            {% elif batt | is_number and batt | float < low %}Battery low
+            {% else %}OK
+            {% endif %}
+          {% endif %}
+        attributes:
+          hours_since_report: >
+            {% set ts = [states.sensor.sonoff_snzb_03pr2_illuminance, states.binary_sensor.sonoff_snzb_03pr2,
+                         states.sensor.sonoff_snzb_03pr2_battery] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
+            {{ (((now() - (ts | max)).total_seconds() / 3600) | round(1)) if ts else 0 }}
+          battery: >
+            {% set b = states('sensor.sonoff_snzb_03pr2_battery') %}
+            {{ ((b | float | round(0) | int) ~ ' %') if b | is_number else 'n/a' }}
+
+  - binary_sensor:
+      # On when sensor.fresco_health_status says OK.
+      - name: Fresco health ok
+        unique_id: fresco_health_ok
+        icon: mdi:check-circle-outline
+        state: "{{ is_state('sensor.fresco_health_status', 'OK') }}"
 
 script:
   # ---------------------------------------------------------------------------
@@ -641,6 +760,107 @@ script:
       - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.fresco_resume_enabled
+      # Sensor-health alerts: on, with the starting thresholds.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_health_alerts_enabled
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_battery_low
+        data:
+          value: 20
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_battery_critical
+        data:
+          value: 10
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_silent_hours
+        data:
+          value: 6
+      # No alert is open.
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_offline_sent
+        data:
+          value: 0
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_silent_sent
+        data:
+          value: 0
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_battery_low_sent
+        data:
+          value: 0
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_health_battery_critical_sent
+        data:
+          value: 0
+
+  # ---------------------------------------------------------------------------
+  # Sensor-health delivery: the ONE place an alert leaves HA. Used by the alert and
+  # recovery automations and by the Debug tab's test button.
+  #   1. kind (offline, silent, battery_low, battery_critical): record "sent now" in the
+  #      matching input_number first, so a failure further down can never cause a repeat
+  #      loop. Empty kind (recovery message, test) records nothing.
+  #   2. persistent notification in the HA UI. notification_id is per alert type, so a
+  #      repeat replaces the earlier one instead of stacking.
+  #   3. push to the phone. continue_on_error: a failed push (phone offline, wrong name)
+  #      must never stop the persistent one, which is already created above.
+  # ---------------------------------------------------------------------------
+  fresco_health_notify:
+    alias: Fresco health - send alert (persistent notification + phone push)
+    mode: queued
+    max: 5
+    fields:
+      notification_id:
+        description: Persistent notification id (one per alert type)
+        selector:
+          text:
+      title:
+        description: Title
+        selector:
+          text:
+      message:
+        description: Message
+        selector:
+          text:
+      kind:
+        description: offline, silent, battery_low or battery_critical records the send time; empty records nothing
+        default: ""
+        selector:
+          text:
+    sequence:
+      - if:
+          - condition: template
+            value_template: "{{ kind | default('') in ['offline', 'silent', 'battery_low', 'battery_critical'] }}"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: "input_number.fresco_health_{{ kind }}_sent"
+            data:
+              value: "{{ now().timestamp() | int }}"
+      - action: persistent_notification.create
+        data:
+          notification_id: "{{ notification_id }}"
+          title: "{{ title }}"
+          message: "{{ message }}"
+      - action: notify.mobile_app_pixel_9a
+        continue_on_error: true
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+          data:
+            tag: "{{ notification_id }}"
+            group: fresco-sensor-health
+            channel: Fresco sensor health
+            importance: high
+            priority: high
+            ttl: 0
 
   # ---------------------------------------------------------------------------
   # Debug scripts (dashboard tab "Debug"). Each is ONE plain TV action, run only by a
@@ -759,6 +979,24 @@ script:
           entity_id: media_player.android_tv_192_168_0_133
         data:
           command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+
+  # Sends ONE clearly labelled test alert through the real delivery path (persistent
+  # notification id fresco_health_test, and a push to the phone). Records no "sent" time,
+  # so it cannot affect the real alerts. Works even if alerts are switched off.
+  fresco_debug_health_test:
+    alias: Fresco debug - send a TEST sensor alert
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: script.fresco_health_notify
+        data:
+          notification_id: fresco_health_test
+          kind: ""
+          title: "TEST - Fresco sensor alert (not a real problem)"
+          message: >-
+            This is a TEST sent from the Debug tab of the Fresco dashboard at
+            {{ now().strftime('%H:%M') }}. The sensor is fine and nothing needs doing.
+            Real alerts look like this, with the problem and what to do.
 
 automation:
   # -------------------------------------------------------------------------
@@ -1067,3 +1305,200 @@ automation:
       - action: script.fresco_start_art
         data:
           takeover: false
+
+  # -------------------------------------------------------------------------
+  # 6. Sensor health alert. Watches the Sonoff sensor and tells you when it is offline,
+  #    silent or low on battery. Monitoring only: it never touches the TV, so it is NOT
+  #    gated on the master switch. input_boolean.fresco_health_alerts_enabled silences it.
+  #    What is wrong is always read from sensor.fresco_health_status, whichever trigger
+  #    woke the automation:
+  #      - offline: the light or motion entity has been unavailable for 10 minutes
+  #        (a `for:` trigger, so a ZHA blip or an HA restart is not an alert; changes from
+  #        unavailable/unknown, and so the first state after a start, are ignored)
+  #      - the status changed to Silent / Battery low / Battery critical
+  #      - every 5 minutes: catches a problem that was already there at an HA restart or
+  #        when alerts were switched back on, and sends the 24 h reminder
+  #    "Due" means: never alerted for this problem, or the last alert is 24 h old or more.
+  #    So the same problem is never alerted twice in a row, and reminders come at most
+  #    once a day. A "sent" time (epoch seconds in input_number.fresco_health_*_sent, 0 = none) is reset
+  #    only when the problem clears (automation 7).
+  # -------------------------------------------------------------------------
+  - id: fresco_health_alert
+    alias: "Fresco - Sensor Health Alert"
+    mode: queued
+    max: 5
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.sonoff_snzb_03pr2_illuminance
+        to: unavailable
+        not_from:
+          - unavailable
+          - unknown
+        for: "00:10:00"
+        id: offline
+      - trigger: state
+        entity_id: binary_sensor.sonoff_snzb_03pr2
+        to: unavailable
+        not_from:
+          - unavailable
+          - unknown
+        for: "00:10:00"
+        id: offline
+      - trigger: state
+        entity_id: sensor.fresco_health_status
+        to:
+          - Silent
+          - Battery low
+          - Battery critical
+        id: status
+      - trigger: time_pattern
+        minutes: "/5"
+        id: sweep
+    conditions:
+      - condition: state
+        entity_id: input_boolean.fresco_health_alerts_enabled
+        state: "on"
+    actions:
+      - variables:
+          remind_hours: 24
+          status: "{{ states('sensor.fresco_health_status') }}"
+          kind: >-
+            {{ {'Offline': 'offline', 'Silent': 'silent', 'Battery low': 'battery_low',
+                'Battery critical': 'battery_critical'}.get(status, '') }}
+          sent: >-
+            {{ states('input_number.fresco_health_' ~ kind ~ '_sent') | float(0) if kind != '' else 0 }}
+          # Offline found by the sweep (not by the 10 minute trigger) must also have lasted 10 minutes.
+          offline_old_enough: >-
+            {{ kind != 'offline' or (trigger.id | default('')) == 'offline'
+               or (now() - states.sensor.fresco_health_status.last_changed).total_seconds() >= 600 }}
+          due: >-
+            {% set never = sent <= 0 %}
+            {{ kind != '' and offline_old_enough and (never or (now().timestamp() - sent) / 3600 >= remind_hours) }}
+      # A top-level gate: nothing below runs unless an alert is due.
+      - condition: template
+        value_template: "{{ due }}"
+      - variables:
+          battery_pct: "{{ states('sensor.sonoff_snzb_03pr2_battery') | float(0) | round(0) | int }}"
+          silent_h: "{{ state_attr('sensor.fresco_health_status', 'hours_since_report') | float(0) | round(1) }}"
+          notification_id: "{{ 'fresco_health_battery' if kind.startswith('battery') else 'fresco_health_' ~ kind }}"
+          title: >-
+            {{ {'offline': 'Fresco sensor OFFLINE', 'silent': 'Fresco sensor SILENT',
+                'battery_low': 'Fresco sensor battery low',
+                'battery_critical': 'Fresco sensor battery CRITICAL'}.get(kind, '') }}
+          message: >-
+            {% if kind == 'offline' %}
+            The family room Sonoff SNZB-03PR2 sensor has been offline for over 10 minutes. The TV will not wake when someone walks in, and the backlight is not following the room light (it stays at the normal level). Check the sensor's battery and its Zigbee signal (Settings > Devices > ZHA), or move it nearer a Zigbee router or plug.
+            {% elif kind == 'silent' %}
+            The family room Sonoff SNZB-03PR2 sensor still shows as available but has reported nothing for {{ silent_h }} hours (the limit is {{ states('input_number.fresco_health_silent_hours') | float(6) | round(0) | int }}). Motion and light may be stale, so the TV may not wake and the backlight may not follow the room. Press the sensor's button to wake it, and check its battery and Zigbee signal in ZHA.
+            {% elif kind == 'battery_low' %}
+            The family room Sonoff SNZB-03PR2 sensor battery is at {{ battery_pct }} % (alert below {{ states('input_number.fresco_health_battery_low') | float(20) | round(0) | int }} %). Replace the battery soon, or the TV will stop waking on motion and the backlight will stop following the room.
+            {% else %}
+            The family room Sonoff SNZB-03PR2 sensor battery is CRITICAL at {{ battery_pct }} % (below {{ states('input_number.fresco_health_battery_critical') | float(10) | round(0) | int }} %). It will stop working soon. Replace the battery now, or the TV will not wake on motion and the backlight will stop following the room.
+            {% endif %}
+      - action: script.fresco_health_notify
+        data:
+          notification_id: "{{ notification_id }}"
+          kind: "{{ kind }}"
+          title: "{{ title }}"
+          message: "{{ message }}"
+
+  # -------------------------------------------------------------------------
+  # 7. Sensor health recovery. Bookkeeping that runs whenever the health status, the
+  #    battery reading or the clock (every 5 minutes) says something may have cleared:
+  #      - Offline / Silent alert open and the status is no longer that problem: one short
+  #        "sensor is back" message (only if alerts are on), the alert is dismissed and
+  #        its sent time reset, so a new episode alerts again.
+  #      - Battery alerts clear only 5 points ABOVE their limit (hysteresis), so a reading
+  #        bouncing around 20 % cannot alert over and over. They are dismissed quietly.
+  #    The resets and dismissals happen even with alerts switched off.
+  # -------------------------------------------------------------------------
+  - id: fresco_health_recover
+    alias: "Fresco - Sensor Health Recovery"
+    mode: queued
+    max: 5
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.fresco_health_status
+      - trigger: state
+        entity_id: sensor.sonoff_snzb_03pr2_battery
+      - trigger: time_pattern
+        minutes: "/5"
+    actions:
+      - variables:
+          status: "{{ states('sensor.fresco_health_status') }}"
+          batt: "{{ states('sensor.sonoff_snzb_03pr2_battery') }}"
+          offline_open: "{{ states('input_number.fresco_health_offline_sent') | float(0) > 0 }}"
+          silent_open: "{{ states('input_number.fresco_health_silent_sent') | float(0) > 0 }}"
+          low_open: "{{ states('input_number.fresco_health_battery_low_sent') | float(0) > 0 }}"
+          crit_open: "{{ states('input_number.fresco_health_battery_critical_sent') | float(0) > 0 }}"
+          offline_clear: "{{ offline_open and status != 'Offline' }}"
+          silent_clear: "{{ silent_open and status != 'Silent' }}"
+          low_clear: >-
+            {{ low_open and batt | is_number
+               and batt | float >= states('input_number.fresco_health_battery_low') | float(20) + 5 }}
+          crit_clear: >-
+            {{ crit_open and batt | is_number
+               and batt | float >= states('input_number.fresco_health_battery_critical') | float(10) + 5 }}
+      - if:
+          - condition: template
+            # Only when the sensor is really back: not while the status still says Offline or Silent.
+            value_template: >-
+              {{ (offline_clear or silent_clear) and status not in ['Offline', 'Silent']
+                 and is_state('input_boolean.fresco_health_alerts_enabled', 'on') }}
+        then:
+          - action: script.fresco_health_notify
+            data:
+              notification_id: fresco_health_back
+              kind: ""
+              title: "Fresco sensor is back"
+              message: "The family room Sonoff SNZB-03PR2 sensor is reporting again. The TV wakes on motion and the backlight follows the room light."
+      - if:
+          - condition: template
+            value_template: "{{ offline_clear }}"
+        then:
+          - action: persistent_notification.dismiss
+            continue_on_error: true
+            data:
+              notification_id: fresco_health_offline
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.fresco_health_offline_sent
+            data:
+              value: 0
+      - if:
+          - condition: template
+            value_template: "{{ silent_clear }}"
+        then:
+          - action: persistent_notification.dismiss
+            continue_on_error: true
+            data:
+              notification_id: fresco_health_silent
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.fresco_health_silent_sent
+            data:
+              value: 0
+      - if:
+          - condition: template
+            value_template: "{{ crit_clear }}"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.fresco_health_battery_critical_sent
+            data:
+              value: 0
+      - if:
+          - condition: template
+            value_template: "{{ low_clear }}"
+        then:
+          - action: persistent_notification.dismiss
+            continue_on_error: true
+            data:
+              notification_id: fresco_health_battery
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.fresco_health_battery_low_sent
+            data:
+              value: 0
