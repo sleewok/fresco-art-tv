@@ -30,6 +30,11 @@
 #    this package was built with (the onn Fresco's), so nothing needs setting on that TV.
 #    script.fresco_load_device_defaults writes them out so you can see and edit them.
 #
+# C. BACKLIGHT CONTROL is on by default (as built). It needs a Realtek TV (the helper calls
+#    vendor.rtk.tv). On any other TV switch input_boolean.fresco_backlight_control_disabled ON:
+#    the backlight is then never touched (set, apply, restore, manual and read all stop at a
+#    gate) and everything else works unchanged. The art app is chosen in "Fresco art app".
+#
 # Requires Home Assistant 2024.10 or newer (triggers: / actions: syntax, last_reported).
 # =============================================================================
 #
@@ -97,6 +102,12 @@ input_boolean:
     # back to the normal level yet (see fresco_restore_backlight).
     name: Fresco backlight is at an art level
     icon: mdi:brightness-6
+  fresco_backlight_control_disabled:
+    # ON = never change the TV's picture backlight (for a TV without the Realtek helper). It is
+    # a "disabled" switch, not an "enabled" one, so a fresh helper (off) means backlight control
+    # stays on, as it always was. No `initial:`.
+    name: Fresco backlight control DISABLED (non-Realtek TV)
+    icon: mdi:brightness-auto
   fresco_quiet1_enabled:
     name: Fresco quiet window 1 enabled
     icon: mdi:sleep
@@ -581,6 +592,9 @@ script:
         selector:
           boolean:
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       - condition: template
         value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       # Asked of the TV itself, not taken from app_id. The condition is at the top level
@@ -658,6 +672,9 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       - condition: state
         entity_id: input_boolean.fresco_backlight_overridden
         state: "on"
@@ -693,6 +710,9 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       - condition: template
         value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
@@ -1559,6 +1579,8 @@ automation:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
         state: "on"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       # A TV that is off has no art in front: skip the ADB question the script would ask.
       - condition: state
         entity_id: media_player.your_tv_remote_player
@@ -1594,6 +1616,8 @@ automation:
       - condition: state
         entity_id: input_boolean.fresco_backlight_overridden
         state: "on"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
     actions:
       - action: script.fresco_restore_backlight
 
@@ -1624,6 +1648,8 @@ automation:
         state: "off"
       - condition: template
         value_template: "{{ trigger.to_state is not none and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
     actions:
       - delay:
           seconds: 2

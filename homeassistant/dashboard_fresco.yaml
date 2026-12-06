@@ -249,6 +249,16 @@ views:
             heading_style: title
             icon: mdi:brightness-percent
           - type: tile
+            entity: input_boolean.fresco_backlight_control_disabled
+            name: Backlight control DISABLED (turn on if this is not a Realtek TV)
+            icon: mdi:brightness-auto
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
             entity: input_number.fresco_manual_backlight
             name: Backlight now (sets the TV at once)
             icon: mdi:brightness-percent
