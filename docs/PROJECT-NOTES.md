@@ -1,6 +1,8 @@
-# Fresco art-TV automation
+# Fresco art-TV automation: project notes (the long README as it was)
 
-Home Assistant turns the onn Fresco on when the Sonoff SNZB-03PR2 sensor sees motion, starts art, sets the backlight from the room light, and turns it off after the room has been empty. See [CHANGES.md](CHANGES.md) for how this differs from the first plan.
+> This is the original long README, moved here unchanged apart from this note and the fixed links, so that nothing the project learned while it was built is lost. It describes the setup of the one TV and sensor the project was built on (the onn Fresco R10G and a Sonoff SNZB-03PR2) and contains build-time checklists. It is **not** the install guide. For a new install start at the [README](../README.md) and [SETUP.md](SETUP.md); for day-to-day use see [USAGE.md](USAGE.md). Where the "Setup order" section below disagrees with SETUP.md, SETUP.md wins (for example, the Google Cast integration listed in step 2 below is not used by the package). Commands below that say "from this folder" mean the repository root.
+
+Home Assistant turns the onn Fresco on when the Sonoff SNZB-03PR2 sensor sees motion, starts art, sets the backlight from the room light, and turns it off after the room has been empty. See [CHANGES.md](../CHANGES.md) for how this differs from the first plan.
 
 ## Layout
 - `homeassistant/packages/fresco_art.yaml`: the one hand-written HA package (helpers, light and input sensors, scripts, automations)
