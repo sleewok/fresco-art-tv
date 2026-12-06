@@ -737,7 +737,7 @@ print("\n3o. Debug tab and debug scripts")
 dbg = views[4]
 check("Debug view: title, path, sections", (dbg["title"], dbg["path"], dbg["type"]), ("Debug", "debug", "sections"))
 DSCR = {k: v for k, v in a["script"].items() if k.startswith("fresco_debug_")}
-check("debug scripts present", sorted(DSCR), sorted("fresco_debug_" + n for n in ("show_screen", "set_backlight", "wake", "wol", "sleep", "home", "back", "open_gallery", "health_test")))
+check("debug scripts present", sorted(DSCR), sorted("fresco_debug_" + n for n in ("show_screen", "set_backlight", "wake", "sleep", "home", "back", "open_gallery", "health_test")))
 check("debug helpers present, ids prefixed fresco_debug_ (level 0-100, screen text max 255)",
       (a["input_number"]["fresco_debug_level"]["min"], a["input_number"]["fresco_debug_level"]["max"], a["input_text"]["fresco_debug_screen"]["max"]), (0, 100, 255))
 # Every template in every debug script renders without error.
@@ -845,7 +845,7 @@ check("automation buttons trigger known automations", sorted(set(trig) - known),
 unconf = []
 for card, t in dbg_taps:
     pa = t["perform_action"]
-    risky = (pa in ("script.fresco_debug_sleep", "script.fresco_debug_wake", "script.fresco_debug_wol", "script.fresco_debug_set_backlight", "script.fresco_load_defaults")
+    risky = (pa in ("script.fresco_debug_sleep", "script.fresco_debug_wake", "script.fresco_debug_set_backlight", "script.fresco_load_defaults")
              or pa == "script.fresco_debug_health_test"
              or (pa == "script.fresco_start_art" and t["data"]["takeover"] is True)
              or (pa == "automation.trigger" and (t["data"]["skip_condition"] is True
@@ -1324,31 +1324,9 @@ check("motion-on takeover path: reads the input only when the TV was already on 
 wake_then = mact[1]["then"]
 check("motion-on wakes with the Remote power-on and ADB WAKEUP, then retries once", [x.get("action") for x in wake_then if "action" in x].count("media_player.turn_on"), 1)
 retry = next(x for x in wake_then if x.get("if") and "wait.completed" in x["if"][0]["value_template"])
-check("motion-on wake retry: wakes again (Wake on LAN first), waits 25 s, then logs and stops", ([x.get("action") for x in retry["then"] if "action" in x][:3],
+check("motion-on wake retry: wakes again, waits 25 s, then logs and stops", ([x.get("action") for x in retry["then"] if "action" in x][:2],
       [x.get("timeout") for x in retry["then"] if "wait_template" in x], any("stop" in y for x in retry["then"] if x.get("if") for y in x["then"])),
-      (["script.fresco_wol_wake", "media_player.turn_on", "androidtv.adb_command"], ["00:00:25"], True))
-check("motion-on wake starts with Wake on LAN, before the Remote power-on and ADB WAKEUP, and a failure does not stop it",
-      ([x.get("action") for x in wake_then if "action" in x][:3], wake_then[0].get("continue_on_error")),
-      (["script.fresco_wol_wake", "media_player.turn_on", "androidtv.adb_command"], True))
-# Wake on LAN script and its debug button
-WOL = a["script"]["fresco_wol_wake"]
-rep = WOL["sequence"][0]["repeat"]
-check("WoL script: 3 packets at most, each to the TV's Wi-Fi MAC on the LAN broadcast, 5 s wait for the Remote, stops as soon as it answers",
-      (rep["count"], [x.get("action") for x in rep["sequence"] if "action" in x], rep["sequence"][0]["data"], rep["sequence"][1]["timeout"], rep["sequence"][1]["continue_on_timeout"],
-       render(rep["sequence"][1]["wait_template"], {TV: State("unavailable")}, now), render(rep["sequence"][1]["wait_template"], {TV: State("off")}, now),
-       render(rep["sequence"][1]["wait_template"], {TV: State("on")}, now), any("stop" in y for x in rep["sequence"] if x.get("if") for y in x["then"])),
-      (3, ["wake_on_lan.send_magic_packet"], {"mac": "7c:01:3e:a8:a5:3e", "broadcast_address": "192.168.0.255", "broadcast_port": 9}, "00:00:05", True, "False", "True", "True", True))
-check("WoL script: a failed packet does not stop it; it logs when the Remote never answers; mode single with max_exceeded",
-      (rep["sequence"][0].get("continue_on_error"), WOL["sequence"][1]["action"], "15 s" in WOL["sequence"][1]["data"]["message"], WOL["mode"], WOL.get("max_exceeded")),
-      (True, "logbook.log", True, "single", "silent"))
-check("WoL script: needs no ADB and no Remote key, only the packet",
-      [w for w in ("androidtv", "remote.send_command", "input keyevent") if w in yaml.safe_dump(WOL)], [])
-check("debug WoL script is one packet to the same MAC",
-      (len(DSCR["fresco_debug_wol"]["sequence"]), DSCR["fresco_debug_wol"]["sequence"][0]["action"], DSCR["fresco_debug_wol"]["sequence"][0]["data"]),
-      (1, "wake_on_lan.send_magic_packet", rep["sequence"][0]["data"]))
-check("only motion-on's wake calls the WoL script (not the off timer, resume or start art)",
-      sorted(k for k, v in list(a["script"].items()) + [(x["alias"], x) for x in a["automation"]] if "fresco_wol_wake" in yaml.safe_dump(v) and k != "fresco_wol_wake"),
-      ["Fresco - Motion On"])
+      (["media_player.turn_on", "androidtv.adb_command"], ["00:00:25"], True))
 check("motion-on: first wait is 20 s, the settle waits for an app_id (no fixed 8 s)", ([x.get("timeout") for x in wake_then if "wait_template" in x],
       [x["delay"]["seconds"] for x in wake_then if "delay" in x]), (["00:00:20", "00:00:15"], [3]))
 check("motion-on: not-woken is false when the wait completed", (render(retry["if"][0]["value_template"], {}, now, wait={"completed": True}),

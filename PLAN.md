@@ -23,7 +23,7 @@ Home Assistant (HA) is the only hub.
 | Backlight from HA | **Verified (2026-12-02).** Sets the TV's picture backlight with a helper program on the TV: no key presses, nothing on screen, under Gallery and the screensaver. Only acts while art is in front. The normal backlight (default 70) is put back 20 s after art ends. The value survives a TV reboot. |
 | Manual backlight slider | **Added 2026-12-06.** `input_number.fresco_manual_backlight` on the dashboard sets the TV's picture backlight at once, under either art method and outside art. The lux-driven apply may overwrite it whenever the target level changes. "Read backlight from TV" refreshes the slider. |
 | Screensaver mode | **Verified from HA.** The "Screensaver" choice presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the lux-driven level. The old ambient_adb option was removed (it can't work on this TV). Pick Gallery app or Screensaver in "Fresco art app" on the dashboard. Resume after a power cycle is verified; the off timer qualifies it as art (a real shutdown is not yet waited out). |
-| Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. About 2 minutes later it drops into a suspended standby where the Remote and ADB are unreachable (POWER-NOTES.md). **Wake on LAN added 2026-12-06** (CHANGES.md row 28): motion-on sends a magic packet first, then the Remote power-on and ADB WAKEUP. Measured from the suspended state: network back in 1.4-3 s, TV on with the screensaver about 7-8 s after the packet. Not yet seen: a real walk-in from the suspended state through the automation. |
+| Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
 | Resume after power-on | **Verified.** It acts when the TV comes back to the home screen or into Gallery (the remote's power button often lands on Gallery's art page, which then needs one Enter). |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
@@ -120,7 +120,7 @@ Home Assistant (HA) is the only hub.
 - **Backlight is the TV's picture backlight, not Android brightness or Gallery's slider** (see CHANGES.md row 18).
 - The backlight comes from the room light, not a schedule: a log-scale curve of the smoothed lux between lux low (minimum) and lux high (maximum), rounded to 5. Two quiet windows only stop motion from turning the TV on.
 - Stay-on is one setting and counted from when the sensor stops reporting motion. The sensor waits 60 s (its own setting) before it reports clear.
-- **Wake and sleep:** wake with a Wake on LAN packet (Wi-Fi MAC 7c:01:3e:a8:a5:3e), then Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.
+- **Wake and sleep:** wake with Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.
 - **Resume also fires after the off timer shut the TV down,** as you asked. Mitigations:
   - It runs only once per shutdown.
   - It waits 10 s and only acts from the home screen.

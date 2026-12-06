@@ -41,3 +41,5 @@ WoL works and is implemented: see "Live measurements" and CHANGES.md row 28. Sle
 2. In `fresco_motion_on` (and any wake script), before the Remote turn_on: if `media_player.family_room` is `unavailable` or `off`, call `wake_on_lan.send_magic_packet` (mac, broadcast_address 192.168.0.255), then wait for the Remote entity `on` (up to ~15 s), resending every 5 s; then the existing Remote power-on plus `input keyevent 224`.
 3. Lengthen the wake wait (today 45 s) only if measured resume time from S2 needs it.
 4. Optionally add a Debug-tab button for the WoL send.
+
+> **Status (6 Dec, later):** the Wake-on-LAN wake described here was deployed briefly and then REVERTED at the user's request after the TV developed a panel fault that appeared after waking from sleep. Cause unknown. The package does not use WoL; the app keeps the TV in a higher power state instead. Keep this file as research only.
