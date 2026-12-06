@@ -226,7 +226,8 @@ Neither script switches on the master switch, and neither touches `input_boolean
 
 1. Run `script.fresco_load_defaults` once: Developer tools > Actions > `script.fresco_load_defaults` > Perform action; or press "Load defaults" on the Status tab of the dashboard (it asks for confirmation).
 2. **Do this before** you edit any device setting for a non-Fresco TV (section 9). Running `fresco_load_defaults` again overwrites your edits, including the device settings, with the Fresco's values.
-3. Leave the master switch (`input_boolean.fresco_automation_enabled`, the "Automation (master switch)" tile on the Control tab) **off** until you have worked through sections 9 and 10. You switch it on yourself.
+3. On a fresh install the Control tab shows a hint to press "Load defaults" once until you have; it disappears afterwards. (The hint arrives with PR #4, `fix-doc-code-mismatches`; without that PR the dashboard shows no hint, and the step above is still needed.)
+4. Leave the master switch (`input_boolean.fresco_automation_enabled`, the "Automation (master switch)" tile on the Control tab) **off** until you have worked through sections 9 and 10. You switch it on yourself.
 
 Then adjust the settings on the dashboard. What each one does is explained in [USAGE.md](USAGE.md). In particular the lux low and high values are guesses until you place the sensor and read "Room light, smoothed" on a bright and a dim day.
 
@@ -238,7 +239,7 @@ Then adjust the settings on the dashboard. What each one does is explained in [U
 
 | Method | What it does | Status |
 | --- | --- | --- |
-| **Gallery app** | The onn Fresco's Gallery app. Launches it, waits, and steps through its screens with Enter until the slideshow plays. The activity names inside the app and the Enter sequence are fixed in the package | Verified on the Fresco. Only meaningful on a TV with that app |
+| **Gallery app** | The onn Fresco's Gallery app. Launches it from the home screen, then asks the TV which Gallery screen is in front before each step (up to 7 rounds) and presses Enter on the Gallery dashboard and on the art page until the slideshow plays: two Enters from a cold start, one if the TV is already on the art page. The activity names inside the app are fixed in the package | Verified on the Fresco. Only meaningful on a TV with that app |
 | **Screensaver** | Presses HOME, then BACK one press at a time until the TV's screensaver (`DreamActivity`) is in front | Verified on the Fresco. Needs your TV's home-screen ids and art ids to match |
 | **Custom app** | Runs `input_text.fresco_custom_launch_command`, then waits up to 20 s for the Remote entity to report an `app_id` that is in `input_text.fresco_art_app_ids` | Written for other TVs; **not run on a real TV yet** |
 
@@ -323,7 +324,7 @@ Avoid while testing: "Load defaults" again (overwrites your settings), the "Forc
 5. Delete the "Fresco art TV" dashboard.
 6. Optionally remove the Android TV Remote and Android Debug Bridge integrations, and turn Developer options off on the TV to disable ADB.
 7. The TV keeps its last picture backlight value after a restart, so set Settings > Picture > Backlight the way you want it.
-8. Leftovers: the backlight helper file `/data/local/tmp/fresco_pq.jar` stays on the TV unless you delete it (`adb shell rm /data/local/tmp/fresco_pq.jar`; not tried). Persistent notifications with ids starting `fresco_health_` can be dismissed by hand. Entities of the removed helpers may linger in HA's entity registry until deleted (ordinary HA behaviour, not specific to this package).
+8. Leftovers: the backlight helper file `/data/local/tmp/fresco_pq.jar` stays on the TV unless you delete it (`adb shell rm /data/local/tmp/fresco_pq.jar`; not tried). Persistent notifications with ids starting `fresco_health_` can be dismissed by hand (with PR #4 the battery critical alert has its own id, `fresco_health_battery_critical`; before it, low and critical share `fresco_health_battery`). Entities of the removed helpers may linger in HA's entity registry until deleted (ordinary HA behaviour, not specific to this package).
 
 ## 13. What this guide has not verified
 
