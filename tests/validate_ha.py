@@ -720,9 +720,21 @@ def all_cards(o):
 
 
 first = views[0]["sections"][0]["cards"]
-check("Control view: first section starts with master, art method, manual slider, read button",
-      [c.get("entity") for c in first[1:5]],
+first_run = [c for c in first if c.get("type") == "conditional"]
+check("Control view: first section starts with master, art method, manual slider, read button (a first-run hint card may sit after the heading)",
+      [c.get("entity") for c in first if c.get("type") != "conditional"][1:5],
       ["input_boolean.fresco_automation_enabled", "input_select.fresco_art_method", "input_number.fresco_manual_backlight", "script.fresco_read_backlight"])
+check("Control view: one first-run hint, a conditional markdown card right after the heading",
+      (len(first_run), first.index(first_run[0]) if first_run else None, first_run[0]["card"]["type"] if first_run else None), (1, 1, "markdown"))
+fr_c = first_run[0]["conditions"] if first_run else []
+check("first-run hint shows only while lux low and lux high both hold the unset minimum (numeric_state below 1.5)",
+      sorted((c["condition"], c["entity"], c["below"]) for c in fr_c),
+      [("numeric_state", "input_number.fresco_lux_high", 1.5), ("numeric_state", "input_number.fresco_lux_low", 1.5)])
+check("first-run hint: unset helpers are at their minimum 1 (no initial), Load defaults sets lux 10 / 500 so the hint goes away",
+      (a["input_number"]["fresco_lux_low"]["min"], a["input_number"]["fresco_lux_high"]["min"], "initial" in a["input_number"]["fresco_lux_low"], "initial" in a["input_number"]["fresco_lux_high"],
+       got_vals["input_number.fresco_lux_low"] >= 1.5, got_vals["input_number.fresco_lux_high"] >= 1.5), (1, 1, False, False, True, True))
+check("first-run hint names the button and the Status tab (and not a script id)",
+      ("Load defaults" in first_run[0]["card"]["content"], "Status tab" in first_run[0]["card"]["content"], "fresco_load" in first_run[0]["card"]["content"]), (True, True, False))
 btns = [c for c in all_cards(dd) if c.get("type") == "button"]
 check("dashboard: exactly one button card, Load defaults, confirmed, at the end of the Status view (Debug uses tiles)",
       ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[3]["sections"][-1]["cards"][-1] is btns[0] if btns else None),

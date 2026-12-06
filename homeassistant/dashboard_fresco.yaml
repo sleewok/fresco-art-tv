@@ -27,6 +27,28 @@ views:
             heading: Controls
             heading_style: title
             icon: mdi:tune
+          # First-run hint: shown only while lux low and lux high both still hold the new
+          # helpers' minimum (1), i.e. Load defaults has never been pressed. Editing either
+          # value, or pressing Load defaults, hides it.
+          - type: conditional
+            conditions:
+              - condition: numeric_state
+                entity: input_number.fresco_lux_low
+                below: 1.5
+              - condition: numeric_state
+                entity: input_number.fresco_lux_high
+                below: 1.5
+            card:
+              type: markdown
+              content: >-
+                **First run: press "Load defaults" once.** The settings start at their
+                minimums (stay-on 1 minute, lux low and high both 1, which turns the
+                backlight curve into a step). Open the Status tab, scroll to the bottom and
+                press "Load defaults (overwrites settings)", or use the same button on the
+                Debug tab. It does not switch the master switch on. This note disappears
+                afterwards.
+            grid_options:
+              columns: full
           - type: tile
             entity: input_boolean.fresco_automation_enabled
             name: Automation (master switch)
