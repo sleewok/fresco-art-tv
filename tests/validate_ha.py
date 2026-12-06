@@ -101,6 +101,7 @@ def _is_number(x):
 
 
 env.filters["is_number"] = _is_number  # HA filter
+env.filters["regex_match"] = lambda v, pat, ignorecase=False: __import__("re").match(pat, str(v), __import__("re").I if ignorecase else 0) is not None  # HA filter
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
 
 
@@ -380,6 +381,42 @@ for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "T
                   ("com.mk.tv.gallery/.ui.ImagePlayActivity", "False"),
                   ("com.netflix.ninja/.MainActivity", "False")):
     check(f"ambient_back sends BACK only from home: {act.split('/')[-1]}", render(home_only, {ADBE: RESP(act)}, at(12, 0)), want)
+
+print("\n3k. Manual backlight slider")
+mn = a["input_number"]["fresco_manual_backlight"]
+check("slider 0-100 step 1, slider mode, no initial", (mn["min"], mn["max"], mn["step"], mn["mode"], "initial" in mn), (0, 100, 1, "slider", False))
+ma = auto("Fresco - Set Manual Backlight")
+mt = ma["triggers"][0]
+check("manual trigger watches the slider and ignores unavailable/unknown", (mt["entity_id"], sorted(mt["not_from"])),
+      ("input_number.fresco_manual_backlight", ["unavailable", "unknown"]))
+check("manual set is not gated on the master switch", "input_boolean.fresco_automation_enabled" in yaml.safe_dump(ma["conditions"]), False)
+check("manual set ignored while the read script runs", any(isinstance(c, dict) and c.get("entity_id") == "script.fresco_read_backlight" and c.get("state") == "off" for c in ma["conditions"]), True)
+mcall = next(x for x in ma["actions"] if x.get("action") == "script.fresco_set_picture_backlight")
+check("manual calls the set script with require_art false", mcall["data"]["require_art"], False)
+class T:  # stand-in for trigger.to_state
+    def __init__(self, s): self.state = s
+for v in ("50", "0", "100"):
+    check(f"manual level {v} passed on", render(mcall["data"]["level"], {}, at(12, 0), trigger={"to_state": T(v)}), v)
+for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
+                  ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "True"),
+                  ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", "False"),
+                  ("com.google.android.apps.tv.launcherx/.home.HomeActivity", "False"),
+                  ("com.netflix.ninja/.MainActivity", "False")):
+    check(f"manual mark for {act.split('/')[-1]}", render(mcall["data"]["mark"], {ADBE: RESP(act)}, at(12, 0)), want)
+check("manual mark false with no TV answer", render(mcall["data"]["mark"], {}, at(12, 0)), "False")
+check("manual asks the TV before setting", any(x.get("action") == "androidtv.adb_command" and "topResumedActivity" in x["data"]["command"] for x in ma["actions"]), True)
+rd = a["script"]["fresco_read_backlight"]["sequence"]
+check("read script uses -1 and writes only the slider", ("fresco.Pq -1" in next(x for x in rd if x.get("action") == "androidtv.adb_command")["data"]["command"],
+      [x["target"]["entity_id"] for x in rd if x.get("action") == "input_number.set_value"]), (True, ["input_number.fresco_manual_backlight"]))
+parse = rd[2]["variables"]["tv_level"]
+okc = rd[3]["value_template"]
+for resp, want in (("70", "70"), ("70\n", "70"), ("ok\n45\n", "45"), ("", ""), ("Exception foo", "Exception foo")):
+    got = render(parse, {ADBE: State("idle", {"adb_response": resp})}, at(12, 0))
+    check(f"read parse {resp!r}", got, want)
+for lv, want in (("70", "True"), ("100", "True"), ("101", "False"), ("", "False"), ("abc", "False")):
+    check(f"read accepts {lv!r}", render(okc, {}, at(12, 0), tv_level=lv), want)
+dash = (ROOT / "homeassistant" / "dashboard_fresco.yaml").read_text(encoding="utf-8")
+check("dashboard has the slider after normal backlight", dash.index("input_number.fresco_normal_backlight") < dash.index("input_number.fresco_manual_backlight"), True)
 
 print("\n3l. Start art: TV screen classification and stop rule")
 now = at(12, 0)

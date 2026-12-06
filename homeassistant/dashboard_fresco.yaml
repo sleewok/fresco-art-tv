@@ -11,6 +11,11 @@ cards:
       - entity: input_select.fresco_art_method
       - entity: input_number.fresco_normal_backlight
         name: Normal backlight (outside art)
+      - entity: input_number.fresco_manual_backlight
+        name: Backlight now (manual, sets the TV at once)
+      - entity: script.fresco_read_backlight
+        name: Read backlight from TV into the slider
+        secondary_info: none
       - type: section
         label: Sky
       - entity: input_select.fresco_sky_mode

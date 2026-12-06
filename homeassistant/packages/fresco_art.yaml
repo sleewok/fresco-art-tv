@@ -83,6 +83,17 @@ input_number:
     step: 1
     unit_of_measurement: "%"
     mode: slider
+  fresco_manual_backlight:
+    name: Fresco manual backlight
+    # Moving this sets the TV's picture backlight right away (automation 3c), under
+    # Gallery, the screensaver or anything else: Gallery's slider and Settings > Picture >
+    # Backlight are the same value. No `initial:`. The scheduled apply may overwrite it
+    # when the block or sky tier changes; "Read backlight from TV" (script) refreshes it.
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
   fresco_overcast_lux:
     name: Fresco overcast below (lux, daytime)
     # Daytime light at the sensor below this is the "overcast" tier. Depends on where the
@@ -302,8 +313,37 @@ script:
           require_art: false
           mark: false
 
+  # Reads the TV's picture backlight into the manual slider. Needs the helper file on the
+  # TV (any earlier set recreates it). The set automation ignores changes made while this
+  # script runs, so reading never writes back to the TV.
+  fresco_read_backlight:
+    alias: Fresco - read backlight from TV
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: >-
+            CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
+      # Last line of the reply must be a plain 0-100 number, otherwise nothing is changed.
+      - variables:
+          tv_level: >-
+            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {{ (r.strip().splitlines() | last | default('', true)) | trim }}
+      - condition: template
+        value_template: "{{ tv_level | regex_match('^[0-9]{1,3}$') and tv_level | int(-1) <= 100 }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_manual_backlight
+        data:
+          value: "{{ tv_level | int }}"
+
   # Start art on a TV that is already on, then set the scheduled backlight.
-  #   takeover: true  = may replace another app (motion-on: the TV was just woken,
+  #   takeover: true = may replace another app (motion-on: the TV was just woken,
   #                     nobody is watching it);
   #             false = only act from the home screen or a Gallery screen (resume).
   fresco_start_art:
@@ -618,6 +658,50 @@ automation:
         state: "on"
     actions:
       - action: script.fresco_restore_backlight
+
+  # -------------------------------------------------------------------------
+  # 3c. Manual backlight slider: set the TV's picture backlight now, whatever art method
+  #     is in use and also outside art. Not tied to the master switch (it is a manual
+  #     control). The scheduled apply may overwrite the value later, when the block or
+  #     sky tier changes; that is accepted.
+  #     mark: the TV is asked what is in front. Art (slideshow or screensaver) -> mark
+  #     true, so fresco_restore_backlight still puts the normal level back afterwards.
+  #     Anything else -> mark false: this IS the level the user wants, nothing to restore.
+  # -------------------------------------------------------------------------
+  - id: fresco_manual_backlight_set
+    alias: "Fresco - Set Manual Backlight"
+    # restart + the delay = debounce while the slider is being dragged.
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: input_number.fresco_manual_backlight
+        # HA start or reload is not a user change.
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Not while the read-from-TV script is filling the slider in.
+      - condition: state
+        entity_id: script.fresco_read_backlight
+        state: "off"
+      - condition: template
+        value_template: "{{ trigger.to_state is not none and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+    actions:
+      - delay:
+          seconds: 2
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+        continue_on_error: true
+      - action: script.fresco_set_picture_backlight
+        data:
+          level: "{{ trigger.to_state.state | int(70) }}"
+          require_art: false
+          mark: >-
+            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
 
   # -------------------------------------------------------------------------
   # 4. Remember whether Gallery was running when the TV shut off
