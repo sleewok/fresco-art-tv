@@ -123,8 +123,8 @@ Home Assistant (HA) is the only hub.
 - **Wake and sleep:** wake with Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.
 - **Resume also fires after the off timer shut the TV down,** as you asked. Mitigations:
   - It runs only once per shutdown.
-  - It waits 10 s and only acts from the home screen.
-  - It needs a real shutdown more than 2 min earlier, so it ignores HA restarts.
+  - It waits up to 15 s for the TV to report its home screen or Gallery, and only acts from one of those (never over another app or an input).
+  - It needs a real power-on, so it ignores HA restarts: the TV was `off` and the recorded shutdown is more than 6 s old, or it was `unavailable` for more than 120 s (deep standby).
   - Each Enter is re-checked.
 
   Revisit after the supervised check if it gets in the way.

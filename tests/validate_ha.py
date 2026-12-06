@@ -647,8 +647,7 @@ check("values set", got_vals, {
     "input_text.fresco_input_app_id": "com.realtek.tv", "input_text.fresco_input_source_command": "settings get global current_source",
     "input_text.fresco_wake_command": "input keyevent 224", "input_text.fresco_sleep_command": "input keyevent 223",
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
-    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
-    **{f"input_number.fresco_health_{k}_sent": 0.0 for k in ("offline", "silent", "battery_low", "battery_critical")}})
+    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0})
 check("defaults script never touches the master switch", "fresco_automation_enabled" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 check("defaults script leaves the manual slider alone", "fresco_manual_backlight" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 
@@ -721,9 +720,21 @@ def all_cards(o):
 
 
 first = views[0]["sections"][0]["cards"]
-check("Control view: first section starts with master, art method, manual slider, read button",
-      [c.get("entity") for c in first[1:5]],
+first_run = [c for c in first if c.get("type") == "conditional"]
+check("Control view: first section starts with master, art method, manual slider, read button (a first-run hint card may sit after the heading)",
+      [c.get("entity") for c in first if c.get("type") != "conditional"][1:5],
       ["input_boolean.fresco_automation_enabled", "input_select.fresco_art_method", "input_number.fresco_manual_backlight", "script.fresco_read_backlight"])
+check("Control view: one first-run hint, a conditional markdown card right after the heading",
+      (len(first_run), first.index(first_run[0]) if first_run else None, first_run[0]["card"]["type"] if first_run else None), (1, 1, "markdown"))
+fr_c = first_run[0]["conditions"] if first_run else []
+check("first-run hint shows only while lux low and lux high both hold the unset minimum (numeric_state below 1.5)",
+      sorted((c["condition"], c["entity"], c["below"]) for c in fr_c),
+      [("numeric_state", "input_number.fresco_lux_high", 1.5), ("numeric_state", "input_number.fresco_lux_low", 1.5)])
+check("first-run hint: unset helpers are at their minimum 1 (no initial), Load defaults sets lux 10 / 500 so the hint goes away",
+      (a["input_number"]["fresco_lux_low"]["min"], a["input_number"]["fresco_lux_high"]["min"], "initial" in a["input_number"]["fresco_lux_low"], "initial" in a["input_number"]["fresco_lux_high"],
+       got_vals["input_number.fresco_lux_low"] >= 1.5, got_vals["input_number.fresco_lux_high"] >= 1.5), (1, 1, False, False, True, True))
+check("first-run hint names the button and the Status tab (and not a script id)",
+      ("Load defaults" in first_run[0]["card"]["content"], "Status tab" in first_run[0]["card"]["content"], "fresco_load" in first_run[0]["card"]["content"]), (True, True, False))
 btns = [c for c in all_cards(dd) if c.get("type") == "button"]
 check("dashboard: exactly one button card, Load defaults, confirmed, at the end of the Status view (Debug uses tiles)",
       ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[3]["sections"][-1]["cards"][-1] is btns[0] if btns else None),
@@ -978,8 +989,8 @@ check("defaults script sets the alerts switch on and never turns it off",
       ("input_boolean.turn_on" in [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"],
        [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"]),
       (True, ["input_boolean.turn_on"]))
-check("defaults script resets all four sent-time helpers to 0 (no alert open)",
-      sorted(k for k, v in got_vals.items() if k.endswith("_sent") and v == 0.0), sorted(f"input_number.fresco_health_{k}_sent" for k in KINDS))
+check("defaults script does NOT touch the four sent-time helpers (resetting could re-alert a problem that is still open)",
+      ([k for k in got_vals if k.endswith("_sent")], "_sent" in dflt), ([], False))
 check("defaults script still never touches the master switch", "fresco_automation_enabled" in dflt, False)
 
 # ---- alert automation: triggers
@@ -1095,11 +1106,11 @@ check("battery messages follow edited thresholds (low 30, critical 15)",
       ("below 30 %" in texts("battery_low", low="30")["message"], "below 15 %" in texts("battery_critical", batt="9", crit="15")["message"]), (True, True))
 check("silent message follows the edited limit (12 h)", "limit is 12" in texts("silent", limit="12", hours="13.0")["message"], True)
 check("the four messages are all different", len({v["message"] for v in T.values()}), 4)
-check("notification ids are per alert type (battery low and critical share one so critical replaces low)",
+check("notification ids are per alert type (battery critical has its own id, so it cannot linger under battery low)",
       {k: v["notification_id"] for k, v in T.items()},
-      {"offline": "fresco_health_offline", "silent": "fresco_health_silent", "battery_low": "fresco_health_battery", "battery_critical": "fresco_health_battery"})
-check("offline, silent, battery and test/back ids all differ",
-      len({"fresco_health_offline", "fresco_health_silent", "fresco_health_battery", "fresco_health_back", "fresco_health_test"}), 5)
+      {"offline": "fresco_health_offline", "silent": "fresco_health_silent", "battery_low": "fresco_health_battery", "battery_critical": "fresco_health_battery_critical"})
+check("offline, silent, both battery, back and test ids all differ",
+      len({"fresco_health_offline", "fresco_health_silent", "fresco_health_battery", "fresco_health_battery_critical", "fresco_health_back", "fresco_health_test"}), 6)
 call = al["actions"][3]
 check("alert hands everything to the one delivery script", (call["action"], sorted(call["data"])), ("script.fresco_health_notify", ["kind", "message", "notification_id", "title"]))
 
@@ -1173,11 +1184,11 @@ for blk in acts[2:]:
     resets[cond] = ([x["data"]["notification_id"] for x in blk["then"] if x["action"] == "persistent_notification.dismiss"],
                     [(x["target"]["entity_id"], x["data"]["value"]) for x in blk["then"] if x["action"] == "input_number.set_value"],
                     [x.get("continue_on_error") for x in blk["then"] if x["action"] == "persistent_notification.dismiss"])
-check("recovery: each clear dismisses its own notification and resets its own sent time to 0 (critical only resets; low dismisses the shared battery notification)",
+check("recovery: each clear dismisses its own notification and resets its own sent time to 0",
       resets,
       {"{{ offline_clear }}": (["fresco_health_offline"], [("input_number.fresco_health_offline_sent", 0)], [True]),
        "{{ silent_clear }}": (["fresco_health_silent"], [("input_number.fresco_health_silent_sent", 0)], [True]),
-       "{{ crit_clear }}": ([], [("input_number.fresco_health_battery_critical_sent", 0)], []),
+       "{{ crit_clear }}": (["fresco_health_battery_critical"], [("input_number.fresco_health_battery_critical_sent", 0)], [True]),
        "{{ low_clear }}": (["fresco_health_battery"], [("input_number.fresco_health_battery_low_sent", 0)], [True])})
 check("recovery triggers: status change, battery change, 5 minute sweep",
       [(t["trigger"], t.get("entity_id", t.get("minutes"))) for t in rc["triggers"]],
