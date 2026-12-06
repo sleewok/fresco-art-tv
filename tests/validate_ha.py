@@ -503,7 +503,7 @@ check("start art: ADB unavailable is a top-level gate that logs and stops", ([x.
       render(sa_top[0]["if"][0]["value_template"], {ADBE: State("unavailable")}, now), render(sa_top[0]["if"][0]["value_template"], {ADBE: State("idle")}, now)),
       (["logbook.log"], True, "True", "False"))
 sa_ends = {m: [x for x in art_m[m]["sequence"] if x.get("if") and any(y.get("action") == "logbook.log" for y in x["then"])] for m in art_m}
-check("start art: both art methods log a reason when they give up", {m: len(v) >= 1 for m, v in sa_ends.items()}, {"Screensaver": True, "Gallery app": True})
+check("start art: every art method logs a reason when it gives up", {m: len(v) >= 1 for m, v in sa_ends.items()}, {"Screensaver": True, "Gallery app": True, "Custom app": True})
 last_set = art_m["Gallery app"]["sequence"][-1]
 check("Gallery: the backlight is set directly after the confirmed slideshow (no second ADB check)",
       (last_set["action"], last_set["data"]["require_art"], last_set["data"]["mark"]), ("script.fresco_set_picture_backlight", False, True))
@@ -1463,6 +1463,39 @@ DEVKEYS = ("fresco_home_app_ids", "fresco_gallery_package", "fresco_gallery_laun
            "fresco_input_source_command", "fresco_wake_command", "fresco_sleep_command", "fresco_custom_launch_command")
 check("every device-setting helper is an input_text, max 255, no initial",
       sorted((k, v["max"], "initial" in v) for k, v in a["input_text"].items() if k in DEVKEYS), sorted((k, 255, False) for k in DEVKEYS))
+
+print("\n3t. Custom art method (selectable, own launch command, art = an app id from the art list)")
+check("art method options: Gallery app stays first (default), then Screensaver, Custom app", a["input_select"]["fresco_art_method"]["options"], ["Gallery app", "Screensaver", "Custom app"])
+cu = art_m["Custom app"]["sequence"]
+check("custom: empty / unset / unknown launch command logs and stops before touching the TV",
+      ([x.get("action") for x in cu[0]["then"] if "action" in x], any("stop" in x for x in cu[0]["then"]),
+       [render(cu[0]["if"][0]["value_template"], {"input_text.fresco_custom_launch_command": State(v)} if v is not None else {}, now) for v in ("", "  ", "unknown", "unavailable", None, "monkey -p x 1")]),
+      (["logbook.log"], True, ["True", "True", "True", "True", "True", "False"]))
+cu_launch = next(x for x in cu[2]["then"] if x.get("action") == "androidtv.adb_command" and "custom_launch" in x["data"]["command"])
+check("custom: launches with the helper's command, continue_on_error",
+      (render(cu_launch["data"]["command"], {"input_text.fresco_custom_launch_command": State(" monkey -p com.example.art 1 ")}, now), cu_launch.get("continue_on_error")),
+      ("monkey -p com.example.art 1", True))
+check("custom: the launch is skipped when art already shows", (cu[2]["if"][0]["entity_id"], cu[2]["if"][0]["state"]), ("binary_sensor.fresco_showing_art", "off"))
+resume_if = cu[2]["then"][0]
+resume_t = resume_if["if"][0]["value_template"]
+for act_, tko, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", False, "False"), ("com.netflix.ninja/.Main", False, "True"),
+                        ("com.netflix.ninja/.Main", True, "False"), ("com.realtek.tv/.MainActivity", False, "True")):
+    check(f"custom resume style gives up away from home: {act_.split('/')[0]} takeover={tko}", render(resume_t, {ADBE: RESP(act_)}, now, takeover=tko), want)
+check("custom: resume-style give-up logs and stops", ([x.get("action") for x in resume_if["then"] if "action" in x], any("stop" in x for x in resume_if["then"])), (["logbook.log"], True))
+home_if = cu[2]["then"][1]
+for act_, tko, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", True, "False"), ("com.netflix.ninja/.Main", True, "True"), ("com.netflix.ninja/.Main", False, "False")):
+    check(f"custom: HOME first only with takeover away from home: {act_.split('/')[0]} takeover={tko}", render(home_if["if"][0]["value_template"], {ADBE: RESP(act_)}, now, takeover=tko), want)
+check("custom: HOME is one ADB round trip", home_if["then"][0]["data"]["command"], "input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity")
+cu_wait = next(x for x in cu[2]["then"] if "wait_template" in x)
+check("custom: waits up to 20 s for the art app, then logs and stops", (cu_wait["timeout"], cu_wait["continue_on_timeout"],
+      [x.get("action") for x in cu[2]["then"][-1]["then"] if "action" in x], any("stop" in x for x in cu[2]["then"][-1]["then"])), ("00:00:20", True, ["logbook.log"], True))
+check("custom: ends by applying the backlight through the (gated) set script", (cu[-1]["action"], cu[-1]["data"]["mark"]), ("script.fresco_set_picture_backlight", True))
+check("custom: no key press other than HOME and no Realtek command", [w for w in ("keyevent 23", "keyevent 4;", "fresco.Pq") if w in yaml.safe_dump(cu)], [])
+rem_t = next(x["action"] for x in auto("Fresco - Remember Gallery At Shutdown")["actions"] if "input_boolean.turn_" in x["action"])
+for method_, app_, want in (("Custom app", "com.example.art", "input_boolean.turn_on"), ("Custom app", "com.netflix.ninja", "input_boolean.turn_off"),
+                            ("Gallery app", "com.example.art", "input_boolean.turn_off")):
+    st_ = {"input_select.fresco_art_method": State(method_), "input_text.fresco_art_app_ids": State("com.example.art,com.mk.tv.gallery")}
+    check(f"remember at shutdown: {method_}, app {app_}", render(rem_t, st_, now, trigger={"from_state": State("on", {"app_id": app_}), "to_state": State("off")}), want)
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

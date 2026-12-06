@@ -173,6 +173,7 @@ input_select:
     options:
       - Gallery app    # onn Gallery -> Art Gallery -> Play (verified)
       - Screensaver    # Google TV ambient mode, started with BACK from the home screen (verified 2026-12-02)
+      - Custom app     # any art app: opened with input_text.fresco_custom_launch_command (ADB), art = app_id in the art list
 
 input_number:
   fresco_normal_backlight:
@@ -976,6 +977,90 @@ script:
                   level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
                   require_art: false
                   mark: true
+          - conditions:
+              - condition: state
+                entity_id: input_select.fresco_art_method
+                state: Custom app
+            # Any art app. The launch command is yours (input_text.fresco_custom_launch_command,
+            # run over ADB, e.g. monkey -p your.package -c android.intent.category.LAUNCHER 1);
+            # art counts as showing when the Remote entity reports an app_id in the art list
+            # (input_text.fresco_art_app_ids), the same rule the off timer uses. No key presses
+            # beyond HOME. Untested on a real TV: written for TVs other than the one this was
+            # built on.
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ (states('input_text.fresco_custom_launch_command') | regex_replace('^(unknown|unavailable)$', '') | trim) == '' }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: "Start art (custom app): no launch command is set (input_text.fresco_custom_launch_command), so nothing was started"
+                  - stop: no custom launch command
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.your_tv_adb_player
+                data:
+                  command: dumpsys activity activities | grep -m1 topResumedActivity
+              # Not showing art yet: resume style only acts from the home screen, takeover goes
+              # HOME first from anything else. Then launch and wait for the art app.
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.fresco_showing_art
+                    state: "off"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                          {{ not (takeover | default(false) | bool) and not (home | select('in', r) | list | length > 0) }}
+                    then:
+                      - action: logbook.log
+                        data:
+                          name: Fresco
+                          entity_id: script.fresco_start_art
+                          message: >-
+                            Start art (custom app, resume style): the home screen is not in front, so nothing was started. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
+                      - stop: not on the home screen
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                          {{ takeover | default(false) | bool and not (home | select('in', r) | list | length > 0) }}
+                    then:
+                      - action: androidtv.adb_command
+                        target:
+                          entity_id: media_player.your_tv_adb_player
+                        data:
+                          command: input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: media_player.your_tv_adb_player
+                    data:
+                      command: "{{ states('input_text.fresco_custom_launch_command') | trim }}"
+                    continue_on_error: true
+                  - wait_template: "{{ is_state('binary_sensor.fresco_showing_art', 'on') }}"
+                    timeout: "00:00:20"
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ not wait.completed }}"
+                    then:
+                      - action: logbook.log
+                        data:
+                          name: Fresco
+                          entity_id: script.fresco_start_art
+                          message: >-
+                            Start art (custom app): the launch command ran but the Remote entity did not report an art app id within 20 s (app_id {{ state_attr('media_player.your_tv_remote_player', 'app_id') }}; art ids {{ states('input_text.fresco_art_app_ids') }}), stopped
+                      - stop: no art app in front
+              - action: script.fresco_set_picture_backlight
+                data:
+                  level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
+                  require_art: false
+                  mark: true
 
   # ---------------------------------------------------------------------------
   # Writes the device settings (input_text.fresco_home_app_ids ... fresco_sleep_command) with
@@ -1695,7 +1780,7 @@ automation:
       # Art was showing: Gallery by its app_id, or the screensaver, which is known by the
       # "backlight overridden" flag (art in front; it clears 20 s after art ends) because the
       # app_id the Remote entity reports for the screensaver is not known.
-      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery', states('input_text.fresco_screensaver_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on'))) else 'off' }}"
+      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery', states('input_text.fresco_screensaver_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on')) or (is_state('input_select.fresco_art_method', 'Custom app') and trigger.from_state.attributes.get('app_id') in states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list)) else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
 

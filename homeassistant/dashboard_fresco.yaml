@@ -586,6 +586,8 @@ views:
                 name: Screensaver package
               - entity: input_text.fresco_art_app_ids
                 name: Art app ids (comma separated)
+              - entity: input_text.fresco_custom_launch_command
+                name: Custom art app launch command (ADB)
 
       - type: grid
         column_span: 3
