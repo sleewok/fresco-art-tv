@@ -167,8 +167,8 @@ views:
               When the TV is **already on** an input or app and someone walks in, may
               motion switch to the home screen and start art? **On** = yes. **Off** = leave
               it alone, so what you are watching is never interrupted. A TV that motion
-              wakes from **off** always gets art, whatever input it wakes into. Turn an
-              HDMI input off when a console or box on it is in use.
+              wakes from **off** always gets art, whatever input it wakes into. HDMI
+              inputs start off; turn one on if motion should take it over.
           - type: tile
             entity: sensor.fresco_current_input
             name: The TV is on

@@ -81,7 +81,7 @@ input_boolean:
     icon: mdi:bell-ring-outline
   # Per input: may motion take over when the TV is ALREADY on this input (switch to the home
   # screen and start art)? Off = leave it alone. No `initial:`; the defaults script sets
-  # HDMI 1-3 and AV / Live TV on and apps off (and never touches the master switch).
+  # AV / Live TV on and HDMI 1-3 and apps off (and never touches the master switch).
   fresco_takeover_hdmi1:
     name: Fresco motion may take over HDMI 1
     icon: mdi:video-input-hdmi
@@ -949,15 +949,15 @@ script:
         target:
           entity_id: input_boolean.fresco_resume_enabled
       # Input handling, only for a TV that is ALREADY on (a TV woken from off always gets
-      # art): HDMI 1-3 and AV / Live TV may be taken over, an app in front may not. Turn
-      # an HDMI input off when a console or box on it is used.
-      - action: input_boolean.turn_on
+      # art): AV / Live TV may be taken over; HDMI 1-3 and an app in front may not. Turn
+      # an HDMI input on if motion should take it over.
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.fresco_takeover_hdmi1
-      - action: input_boolean.turn_on
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.fresco_takeover_hdmi2
-      - action: input_boolean.turn_on
+      - action: input_boolean.turn_off
         target:
           entity_id: input_boolean.fresco_takeover_hdmi3
       - action: input_boolean.turn_on

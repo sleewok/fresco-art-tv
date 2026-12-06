@@ -637,7 +637,7 @@ check("values set", got_vals, {
     "input_number.fresco_backlight_min": 0.0, "input_number.fresco_backlight_max": 100.0, "input_number.fresco_normal_backlight": 70.0,
     "input_text.fresco_art_app_ids": "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui",
     "input_boolean.fresco_resume_enabled": True,
-    "input_boolean.fresco_takeover_hdmi1": True, "input_boolean.fresco_takeover_hdmi2": True, "input_boolean.fresco_takeover_hdmi3": True,
+    "input_boolean.fresco_takeover_hdmi1": False, "input_boolean.fresco_takeover_hdmi2": False, "input_boolean.fresco_takeover_hdmi3": False,
     "input_boolean.fresco_takeover_other_input": True, "input_boolean.fresco_takeover_apps": False,
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
     "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
