@@ -647,8 +647,7 @@ check("values set", got_vals, {
     "input_text.fresco_input_app_id": "com.realtek.tv", "input_text.fresco_input_source_command": "settings get global current_source",
     "input_text.fresco_wake_command": "input keyevent 224", "input_text.fresco_sleep_command": "input keyevent 223",
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
-    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
-    **{f"input_number.fresco_health_{k}_sent": 0.0 for k in ("offline", "silent", "battery_low", "battery_critical")}})
+    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0})
 check("defaults script never touches the master switch", "fresco_automation_enabled" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 check("defaults script leaves the manual slider alone", "fresco_manual_backlight" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 
@@ -978,8 +977,8 @@ check("defaults script sets the alerts switch on and never turns it off",
       ("input_boolean.turn_on" in [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"],
        [s_["action"] for s_ in ld if s_["target"]["entity_id"] == "input_boolean.fresco_health_alerts_enabled"]),
       (True, ["input_boolean.turn_on"]))
-check("defaults script resets all four sent-time helpers to 0 (no alert open)",
-      sorted(k for k, v in got_vals.items() if k.endswith("_sent") and v == 0.0), sorted(f"input_number.fresco_health_{k}_sent" for k in KINDS))
+check("defaults script does NOT touch the four sent-time helpers (resetting could re-alert a problem that is still open)",
+      ([k for k in got_vals if k.endswith("_sent")], "_sent" in dflt), ([], False))
 check("defaults script still never touches the master switch", "fresco_automation_enabled" in dflt, False)
 
 # ---- alert automation: triggers

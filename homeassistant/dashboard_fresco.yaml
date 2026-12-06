@@ -610,7 +610,7 @@ views:
               action: perform-action
               perform_action: script.fresco_load_defaults
               confirmation:
-                text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
+                text: Overwrite ALL settings with the defaults (quiet windows, stay-on, lux and backlight, art app ids, takeover switches, resume, sensor alerts and thresholds, device settings)? Your edits are lost. The master switch and art method are not changed.
             grid_options:
               columns: 6
 
@@ -1011,8 +1011,12 @@ views:
           - type: markdown
             content: >-
               **Load defaults (overwrites your settings).** Resets the quiet windows,
-              stay-on, lux and backlight settings, the art app list and the resume switch.
-              It never touches the master switch. Run once after installing.
+              stay-on, lux and backlight settings, the art app ids, the resume switch, the
+              five takeover switches (HDMI 1-3, AV / Live TV, apps), the sensor alert switch
+              and its thresholds (battery low / critical, silent hours), and the device
+              settings that have a built-in default (the custom launch command is left
+              alone). It never touches the master switch, the art method, the backlight
+              control switch or the open-alert records. Run once after installing.
           - type: tile
             entity: script.fresco_load_defaults
             name: Load defaults (overwrites settings)
@@ -1024,7 +1028,7 @@ views:
               action: perform-action
               perform_action: script.fresco_load_defaults
               confirmation:
-                text: Overwrite the quiet windows, stay-on, lux and backlight settings with the defaults?
+                text: Overwrite ALL settings with the defaults (quiet windows, stay-on, lux and backlight, art app ids, takeover switches, resume, sensor alerts and thresholds, device settings)? Your edits are lost. The master switch and art method are not changed.
             vertical: false
             grid_options:
               columns: full

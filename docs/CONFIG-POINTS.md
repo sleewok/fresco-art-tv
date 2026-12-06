@@ -22,7 +22,7 @@ Not used on purpose: a Cast media player for the TV (on the TV this was built on
 
 ## 2. Device settings (helpers, edited on the dashboard)
 
-Status tab, group "Device settings". All are `input_text` helpers with no `initial:`. An **empty** helper (or `unknown` / `unavailable`) uses the default below, so the onn Fresco needs nothing set. `script.fresco_load_device_defaults` writes the defaults into them (it touches nothing else); `script.fresco_load_defaults` calls it. To find a package id: the Remote media player's `app_id` attribute in Developer tools > States while the app is in front, or `scripts/Find-GalleryPackage.ps1 -TvIp <TV_IP>`.
+Status tab, group "Device settings". All are `input_text` helpers with no `initial:`. An **empty** helper (or `unknown` / `unavailable`) uses the default below, so the onn Fresco needs nothing set, with two exceptions that have **no fallback**: `fresco_art_app_ids` (empty = nothing counts as art) and `fresco_custom_launch_command` (empty = the Custom app method starts nothing). `script.fresco_load_device_defaults` writes the defaults into the eight that have one (it touches nothing else, and not the art app ids or the custom launch command); `script.fresco_load_defaults` calls it and also fills the art app ids. To find a package id: the Remote media player's `app_id` attribute in Developer tools > States while the app is in front, or `scripts/Find-GalleryPackage.ps1 -TvIp <TV_IP>`.
 
 | Helper | Meaning | Default |
 | --- | --- | --- |
@@ -39,7 +39,7 @@ Status tab, group "Device settings". All are `input_text` helpers with no `initi
 
 ## 3. Art method
 
-`input_select.fresco_art_method` ("Fresco art app" on the Control tab). Options, in this order (the first is the default for a new helper):
+`input_select.fresco_art_method` (the "Art method" tile on the Control tab; the helper's own name is "Fresco art app"). Options, in this order (the first is the default for a new helper):
 - **Gallery app**: onn Fresco's Gallery. Uses the Gallery package and launch component above; the activity names inside it (`ImagePlayActivity`, `ArtistGalleryActivity`, `.ui.main.MainActivity`) and the Enter key sequence are fixed in the package. Only meaningful on a TV with that app.
 - **Screensaver**: HOME, then BACK one press at a time until `DreamActivity` is in front (verified on the TV this was built on). Needs the home screen ids and art ids to match your TV.
 - **Custom app**: runs `fresco_custom_launch_command`, then waits up to 20 s for the Remote entity to report an `app_id` in `fresco_art_app_ids`. Not run on a real TV yet.
@@ -52,7 +52,7 @@ Status tab, group "Device settings". All are `input_text` helpers with no `initi
 
 ## 5. Settings loaded by `script.fresco_load_defaults`
 
-Run once after installing; running it again overwrites your edits. It never switches the master switch on and does not touch the backlight-control switch. Edited on the dashboard afterwards.
+Run once after installing (the Control tab shows a hint until you do); running it again overwrites your edits. It never switches the master switch on and does not touch the backlight-control switch, the art method, the custom launch command, the manual backlight slider or the four alert "sent" records (`input_number.fresco_health_*_sent`: resetting them could re-alert a problem that is still open; the recovery automation resets them when the problem clears). Edited on the dashboard afterwards.
 
 | Setting | Default |
 | --- | --- |
@@ -65,8 +65,12 @@ Run once after installing; running it again overwrites your edits. It never swit
 | Resume Gallery switch | on |
 | Takeover switches (motion may take over a TV already on that input) | HDMI 1, 2, 3: off; AV / Live TV: on; an app: off |
 | Sensor alerts | on; battery low 20 %, critical 10 %, silent after 6 h |
+| Art app ids (`input_text.fresco_art_app_ids`) | `com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui` |
+| The eight device settings with a default (section 2) | the defaults listed there |
 
 The master switch `input_boolean.fresco_automation_enabled` starts off and is switched on by you.
+
+**Before you press Load defaults on a fresh install** the numeric helpers hold their minimums: stay-on 1 minute and lux low / lux high both 1, which turns the backlight curve into a step. Press it once. The dashboard Control tab shows a "First run" hint (lux low and lux high both still at 1) until you have; edits to lux low or high make it disappear.
 
 ## 6. Scripts (PC side, PowerShell, TV address always a parameter)
 

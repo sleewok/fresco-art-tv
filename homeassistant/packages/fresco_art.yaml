@@ -1123,7 +1123,12 @@ script:
 
   # ---------------------------------------------------------------------------
   # Fills every setting with its starting value. Run once after installing; running it
-  # again overwrites your edits. It does NOT switch the master switch.
+  # again overwrites your edits. It writes: both quiet windows, stay-on, lux low / high,
+  # backlight min / max / normal, the art app ids, the resume switch, the five takeover
+  # switches, the alert switch with its three thresholds, and (through
+  # fresco_load_device_defaults) the eight device settings that have a built-in default.
+  # It does NOT touch: the master switch, the art method, the backlight-control switch, the
+  # custom launch command, the manual backlight slider, or the alert "sent" times.
   # ---------------------------------------------------------------------------
   fresco_load_defaults:
     alias: Fresco - load defaults
@@ -1232,27 +1237,10 @@ script:
           value: 6
       # Device settings (home screen app ids, Gallery package, wake / sleep commands ...).
       - action: script.fresco_load_device_defaults
-      # No alert is open.
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.fresco_health_offline_sent
-        data:
-          value: 0
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.fresco_health_silent_sent
-        data:
-          value: 0
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.fresco_health_battery_low_sent
-        data:
-          value: 0
-      - action: input_number.set_value
-        target:
-          entity_id: input_number.fresco_health_battery_critical_sent
-        data:
-          value: 0
+      # The four alert "sent" times (input_number.fresco_health_*_sent) are deliberately NOT
+      # reset here: a fresh helper already starts at 0 (= no alert open), and zeroing them on
+      # an install with a problem still open would make the next sweep alert it again.
+      # The recovery automation resets them when a problem clears.
 
   # ---------------------------------------------------------------------------
   # Sensor-health delivery: the ONE place an alert leaves HA. Used by the alert and
