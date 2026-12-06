@@ -5,7 +5,7 @@
   This is NOT the port you use afterwards: the main Wireless debugging screen shows
   a different IP:port for connecting; pass that port as -Port to the other scripts.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\Pair-Fresco.ps1 -PairAddress 192.168.0.133:37123 -Code 123456
+  powershell -ExecutionPolicy Bypass -File .\scripts\Pair-Fresco.ps1 -PairAddress <TV_IP>:<pairing-port> -Code <6 digits>
 .NOTES
   The code is single-use and expires when the dialog closes on the TV.
 #>
@@ -15,7 +15,7 @@ param(
 )
 
 . (Join-Path $PSScriptRoot 'Common.ps1')
-if ($PairAddress -notmatch '^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$') { throw "PairAddress must look like 192.168.0.133:37123" }
+if ($PairAddress -notmatch '^\d{1,3}(\.\d{1,3}){3}:\d{2,5}$') { throw "PairAddress must look like <TV_IP>:<pairing-port> (the address in the pairing dialog)" }
 if ($Code -notmatch '^\d{6}$') { throw "Code must be the 6-digit pairing code" }
 
 $adb = Get-AdbPath

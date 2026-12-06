@@ -4,7 +4,7 @@
   matching gallery|art|onn|ambient|dream|screensaver, resolves each one's launcher
   activity, and writes everything to results\gallery-packages-<timestamp>.txt.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\Find-GalleryPackage.ps1 -TvIp 192.168.0.133
+  powershell -ExecutionPolicy Bypass -File .\scripts\Find-GalleryPackage.ps1 -TvIp <TV_IP>
 .NOTES
   For the best result, run once with the TV on the home screen and once while
   Gallery Mode is displayed (use Get-FrescoInfo.ps1 for the foreground app).

@@ -3,7 +3,7 @@
   Read-only snapshot of the Fresco: model, Android version, brightness settings,
   foreground app, and the configured screensaver (Ambient Mode) components.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\Get-FrescoInfo.ps1 -TvIp 192.168.0.133
+  powershell -ExecutionPolicy Bypass -File .\scripts\Get-FrescoInfo.ps1 -TvIp <TV_IP>
 #>
 param([Parameter(Mandatory)][string]$TvIp, [int]$Port = 5555)
 

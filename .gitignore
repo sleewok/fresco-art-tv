@@ -11,3 +11,7 @@ results/
 .venv/
 __pycache__/
 *.pyc
+
+# Your own entity ids for scripts/Apply-FrescoConfig.ps1, and its output
+fresco_config.json
+build/

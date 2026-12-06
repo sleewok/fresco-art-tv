@@ -4,7 +4,7 @@
   backlight. Sets manual mode + 80, pauses, sets 255, pauses, then ALWAYS restores
   the original mode and value. Watch the TV while it runs.
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\scripts\Test-FrescoBrightness.ps1 -TvIp 192.168.0.133
+  powershell -ExecutionPolicy Bypass -File .\scripts\Test-FrescoBrightness.ps1 -TvIp <TV_IP>
 #>
 param(
     [Parameter(Mandatory)][string]$TvIp,

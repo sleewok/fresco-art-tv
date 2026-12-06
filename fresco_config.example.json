@@ -1,0 +1,9 @@
+{
+  "motion": "binary_sensor.my_room_motion",
+  "lux": "sensor.my_room_illuminance",
+  "battery": "sensor.my_room_battery",
+  "tv_remote_player": "media_player.my_tv",
+  "tv_remote": "remote.my_tv",
+  "tv_adb_player": "media_player.my_tv_adb",
+  "notify": "notify.mobile_app_my_phone"
+}
