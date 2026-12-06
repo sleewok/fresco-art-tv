@@ -12,7 +12,7 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 ROOT = Path(sys.argv[1])
 PKG = ROOT / "homeassistant" / "packages"
-FILES = [PKG / "fresco_art.yaml", PKG / "fresco_art_blocks.yaml", ROOT / "homeassistant" / "dashboard_fresco.yaml"]
+FILES = [PKG / "fresco_art.yaml", ROOT / "homeassistant" / "dashboard_fresco.yaml"]
 TZ = timezone(timedelta(hours=-5))  # fixed local offset for the simulation
 failures = []
 
@@ -47,17 +47,6 @@ for f in FILES:
         failures.append(f"parse {f.name}")
 if failures:
     sys.exit(1)
-
-a, b = docs["fresco_art.yaml"], docs["fresco_art_blocks.yaml"]
-print("  cross-package: dict domains must not define the same key twice")
-for dom in set(a) & set(b):
-    if isinstance(a[dom], dict) and isinstance(b[dom], dict):
-        clash = set(a[dom]) & set(b[dom])
-        check(f"no clash in {dom}", sorted(clash), [])
-    elif isinstance(a[dom], list) and isinstance(b[dom], list):
-        print(f"  [ok] {dom}: both lists, HA merges them")
-    else:
-        check(f"{dom} same type in both packages", type(a[dom]).__name__, type(b[dom]).__name__)
 
 print("  no mapping key parsed as a boolean (on/off/yes/no unquoted)")
 
@@ -102,6 +91,7 @@ def _is_number(x):
 
 env.filters["is_number"] = _is_number  # HA filter
 env.filters["regex_match"] = lambda v, pat, ignorecase=False: __import__("re").match(pat, str(v), __import__("re").I if ignorecase else 0) is not None  # HA filter
+env.filters["log"] = lambda v, base=2.718281828459045: __import__("math").log(float(v), base)  # HA filter (natural log by default)
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
 
 
@@ -118,7 +108,7 @@ def walk(o, path=""):
 
 print("\n2. Compile every Jinja template")
 count = 0
-for name in ("fresco_art.yaml", "fresco_art_blocks.yaml"):
+for name in ("fresco_art.yaml",):
     for path, src in walk(docs[name]):
         count += 1
         try:
@@ -183,104 +173,126 @@ def iso(h, m, day=2):
     return datetime(2026, 12, day, h, m, tzinfo=TZ).astimezone(timezone.utc).isoformat()
 
 
-DEFAULTS = {it["n"]: it for it in b["script"]["fresco_load_default_schedule"]["sequence"][0]["repeat"]["for_each"]}
-BLOCKS = len(DEFAULTS)
-
-
-def base_store(sunrise, sunset, overrides=None):
-    s = {"sun.sun": State("above_horizon", {"next_rising": iso(*sunrise), "next_setting": iso(*sunset), "elevation": 40})}
-    for n, d in DEFAULTS.items():
-        d = {**d, **(overrides or {}).get(n, {})}
-        s[f"input_select.fresco_block{n}_start_mode"] = State(d["mode"])
-        s[f"input_datetime.fresco_block{n}_start"] = State(d["time"])
-        s[f"input_number.fresco_block{n}_offset"] = State(f"{float(d['offset'])}")
-        s[f"input_number.fresco_block{n}_backlight"] = State(f"{float(d['level_clear'])}")
-        s[f"input_number.fresco_block{n}_backlight_overcast"] = State(f"{float(d['level_overcast'])}")
-        s[f"input_number.fresco_block{n}_backlight_rain"] = State(f"{float(d['level_rain'])}")
-        s[f"input_number.fresco_block{n}_stay_on"] = State(f"{float(d['stay_minutes'])}")
-        s[f"input_boolean.fresco_block{n}_enabled"] = State("on" if d["allowed"] else "off")
-    s["input_select.fresco_sky_mode"] = State("Auto")
-    s["input_number.fresco_overcast_lux"] = State("100.0")
-    s["input_number.fresco_dark_lux"] = State("30.0")
-    s["sensor.sonoff_snzb_03pr2_illuminance"] = State("500")
-    return s
-
-
-def evaluate(store, now):
-    for n in range(1, BLOCKS + 1):
-        store[f"sensor.fresco_block_{n}_start_today"] = State(render(tmpl(b, "sensor", f"Fresco block {n} start today"), store, now))
-    store["sensor.fresco_schedule_block"] = State(render(tmpl(b, "sensor", "Fresco schedule block"), store, now))
-    for nm, eid in (("Fresco room dim", "binary_sensor.fresco_room_dim"),
-                    ("Fresco room dark", "binary_sensor.fresco_room_dark"),
-                    ("Fresco auto-on allowed now", "binary_sensor.fresco_auto_on_allowed_now")):
-        store[eid] = State("on" if render(tmpl(a, "binary_sensor", nm), store, now) == "True" else "off")
-    store["sensor.fresco_sky"] = State(render(tmpl(a, "sensor", "Fresco sky"), store, now))
-    store["sensor.fresco_backlight_level"] = State(render(tmpl(a, "sensor", "Fresco backlight level"), store, now))
-    store["sensor.fresco_stay_on_minutes"] = State(render(tmpl(a, "sensor", "Fresco stay on minutes"), store, now))
-    return store
-
-
 def at(h, m):
     return datetime(2026, 12, 1, h, m, tzinfo=TZ)
 
 
-print("\n3a. Block start times and active block (summer-like: sunrise 06:00, sunset 20:30)")
-s = base_store((6, 0), (20, 30))
-evaluate(s, at(12, 0))
-check("start times", [s[f"sensor.fresco_block_{n}_start_today"].state for n in range(1, 7)],
-      ["06:30", "10:00", "18:30", "20:00", "21:30", "23:00"])
-for (h, m), want in [((0, 30), "6"), ((6, 29), "6"), ((6, 30), "1"), ((12, 0), "2"), ((19, 0), "3"),
-                     ((20, 15), "4"), ((22, 0), "5"), ((23, 30), "6")]:
-    check(f"block at {h:02d}:{m:02d}", evaluate(base_store((6, 0), (20, 30)), at(h, m))["sensor.fresco_schedule_block"].state, want)
-
-print("\n3b. Winter-like (sunrise 07:30, sunset 17:00)")
-s = evaluate(base_store((7, 30), (17, 0)), at(16, 45))
-check("start times", [s[f"sensor.fresco_block_{n}_start_today"].state for n in range(1, 7)],
-      ["08:00", "10:00", "15:00", "16:30", "18:00", "23:00"])
-check("block at 16:45", s["sensor.fresco_schedule_block"].state, "4")
-check("auto-on allowed at 16:45", s["binary_sensor.fresco_auto_on_allowed_now"].state, "on")
-s = evaluate(base_store((7, 30), (17, 0)), at(23, 15))
-check("auto-on blocked at 23:15 (block 6)", s["binary_sensor.fresco_auto_on_allowed_now"].state, "off")
-
-print("\n3c. Offset that wraps past midnight (block 5 = sunset + 300 min = 01:30)")
-ov = {5: {"offset": 300}}
-s = evaluate(base_store((6, 0), (20, 30), ov), at(1, 0))
-check("block 5 start", s["sensor.fresco_block_5_start_today"].state, "01:30")
-check("block at 01:00 (still block 6 from 23:00)", s["sensor.fresco_schedule_block"].state, "6")
-check("block at 01:45", evaluate(base_store((6, 0), (20, 30), ov), at(1, 45))["sensor.fresco_schedule_block"].state, "5")
-
-print("\n3d. Never configured (HA first start: mode 'Fixed time', time 00:00:00, booleans off)")
-s = base_store((6, 0), (20, 30), {n: {"mode": "Fixed time", "time": "00:00:00", "offset": 0, "allowed": False} for n in range(1, 7)})
-evaluate(s, at(14, 0))
-check("auto-on allowed", s["binary_sensor.fresco_auto_on_allowed_now"].state, "off")
-
-print("\n3e. Sky tiers from the room light sensor, and the backlight level (block 2 at 12:00: clear 100 / overcast 80 / rain 65)")
+a = docs["fresco_art.yaml"]
+ART_RAW = (PKG / "fresco_art.yaml").read_text(encoding="utf-8")
+DASH_RAW = (ROOT / "homeassistant" / "dashboard_fresco.yaml").read_text(encoding="utf-8")
 LUX = "sensor.sonoff_snzb_03pr2_illuminance"
-# dim below 100 lx, dark below 30 lx, judged only with the sun above 8 degrees
-for lux, elev, mode, want_sky, want_lvl in [
-        ("500", 40, "Auto", "clear", "100"),
-        ("100", 40, "Auto", "clear", "100"),        # at the threshold is not below it
-        ("60", 40, "Auto", "overcast", "80"),
-        ("29", 40, "Auto", "rain", "65"),           # very dim: third tier
-        ("0", -20, "Auto", "clear", "100"),         # night is never read as overcast
-        ("40", 5, "Auto", "clear", "100"),          # sun barely up: not judged
-        ("unavailable", 40, "Auto", "clear", "100"),  # sensor gone: clear
-        ("unknown", 40, "Auto", "clear", "100"),
-        ("500", 40, "Always rain", "rain", "65"),
-        ("0", 40, "Always clear", "clear", "100"),
-        ("500", 40, "Always overcast", "overcast", "80")]:
-    s = base_store((6, 0), (20, 30))
-    s["sun.sun"] = State("above_horizon", {**s["sun.sun"].attributes, "elevation": elev})
-    s["input_select.fresco_sky_mode"] = State(mode)
-    s[LUX] = State(lux)
-    evaluate(s, at(12, 0))   # the binary sensors are taken as settled: HA's delays are not simulated
-    check(f"lux={lux} sun={elev} mode={mode}", (s["sensor.fresco_sky"].state, s["sensor.fresco_backlight_level"].state), (want_sky, want_lvl))
-sd = [x for x in a["template"][0]["binary_sensor"] if x["name"] in ("Fresco room dim", "Fresco room dark")]
-check("sky sensors delay in 10 min, out 5 min", sorted((x["delay_on"], x["delay_off"]) for x in sd), [("00:10:00", "00:05:00")] * 2)
-check("no weather entity is used", "weather." in yaml.safe_dump(a), False)
+
+print("\n3a. Quiet windows: auto-on allowed (window 1 = 23:00-07:00 enabled, window 2 = 13:00-15:00 disabled)")
+allowed_t = tmpl(a, "binary_sensor", "Fresco auto-on allowed now")
+
+
+def qstore(e1="on", s1="23:00:00", n1="07:00:00", e2="off", s2="13:00:00", n2="15:00:00"):
+    return {"input_boolean.fresco_quiet1_enabled": State(e1), "input_datetime.fresco_quiet1_start": State(s1),
+            "input_datetime.fresco_quiet1_end": State(n1), "input_boolean.fresco_quiet2_enabled": State(e2),
+            "input_datetime.fresco_quiet2_start": State(s2), "input_datetime.fresco_quiet2_end": State(n2)}
+
+
+def allowed(store, h, m):
+    return render(allowed_t, store, at(h, m))
+
+
+# (hour, minute, expected "allowed")
+for h, m, want in ((12, 0, "True"), (22, 59, "True"), (23, 0, "False"), (23, 59, "False"), (0, 0, "False"),
+                   (2, 0, "False"), (6, 59, "False"), (7, 0, "True"), (7, 1, "True")):
+    check(f"window 1 wraps midnight, at {h:02d}:{m:02d}", allowed(qstore(), h, m), want)
+for h, m, want in ((12, 59, "True"), (13, 0, "False"), (14, 30, "False"), (15, 0, "True")):
+    check(f"window 2 enabled (same day), at {h:02d}:{m:02d}", allowed(qstore(e1="off", e2="on"), h, m), want)
+check("both disabled, 02:00", allowed(qstore(e1="off", e2="off"), 2, 0), "True")
+check("window 1 disabled, 02:00", allowed(qstore(e1="off"), 2, 0), "True")
+check("two windows: 14:00 blocked by window 2", allowed(qstore(e2="on"), 14, 0), "False")
+check("two windows: 02:00 blocked by window 1", allowed(qstore(e2="on"), 2, 0), "False")
+check("two windows: 10:00 free", allowed(qstore(e2="on"), 10, 0), "True")
+check("start == end is empty, at the start time", allowed(qstore(s1="08:00:00", n1="08:00:00"), 8, 0), "True")
+check("start == end is empty, an hour later", allowed(qstore(s1="08:00:00", n1="08:00:00"), 9, 0), "True")
+for what, bad in (("unset (unknown)", "unknown"), ("unavailable", "unavailable"), ("empty", "")):
+    check(f"start {what}, window enabled, 02:00", allowed(qstore(s1=bad), 2, 0), "True")
+    check(f"end {what}, window enabled, 02:00", allowed(qstore(n1=bad), 2, 0), "True")
+check("enabled boolean unavailable, 02:00", allowed(qstore(e1="unavailable"), 2, 0), "True")
+check("helpers missing entirely, 02:00", allowed({}, 2, 0), "True")
+check("HH:MM without seconds is read", allowed(qstore(s1="23:00", n1="07:00"), 2, 0), "False")
+motion_on = next(x for x in a["automation"] if x["alias"] == "Fresco - Motion On")
+check("motion-on requires the allowed sensor to be on", any(isinstance(c, dict) and c.get("entity_id") == "binary_sensor.fresco_auto_on_allowed_now" and c.get("state") == "on"
+                                                            for c in motion_on["conditions"]), True)
+check("the off automation does not use the quiet-window sensor (windows never turn the TV off)",
+      "fresco_auto_on_allowed_now" in yaml.safe_dump(next(x for x in a["automation"] if x["alias"] == "Fresco - Off After Stay-On Time")), False)
+
+print("\n3b. Smoothed lux (trigger-based sensor: this.state * 0.7 + lux * 0.3)")
+lt = next(g for g in a["template"] if "trigger" in g)
+check("triggers: lux sensor change + every minute",
+      ([t["trigger"] for t in lt["trigger"]], lt["trigger"][0]["entity_id"], lt["trigger"][1]["minutes"]),
+      (["state", "time_pattern"], LUX, "/1"))
+sm_t = lt["sensor"][0]["state"]
+check("sensor is named fresco_lux_smoothed", lt["sensor"][0]["name"], "Fresco lux smoothed")
+
+
+def smooth(prev, lux):
+    # `this` is only defined for trigger-based template entities: the stub carries the previous state.
+    return render(sm_t, {LUX: State(lux)}, at(12, 0), this=State(prev))
+
+
+for prev, lux, want in (("10.0", "20", "13.0"), ("100.0", "0", "70.0"), ("0.0", "100", "30.0"), ("30", "30", "30.0"),
+                        ("13.0", "20", "15.1"),
+                        ("unknown", "20", "20.0"), ("unavailable", "42.5", "42.5"), ("", "7", "7.0"), ("abc", "9", "9.0"),
+                        ("10.0", "unavailable", "unavailable"), ("10.0", "unknown", "unavailable")):
+    check(f"previous {prev!r}, lux {lux!r}", smooth(prev, lux), want)
+x = 0.0
+for _ in range(40):  # converges on a constant reading
+    x = float(smooth(str(x), "200"))
+check("40 steps at a constant 200 lx converge", round(x), 200)
+
+print("\n3c. Lux to backlight (defaults: low 10, high 500, min 0, max 100, normal 70)")
+lvl_t = tmpl(a, "sensor", "Fresco backlight level")
+
+
+def level(lux, low="10", high="500", mn="0", mx="100", normal="70"):
+    s = {"sensor.fresco_lux_smoothed": State(lux), "input_number.fresco_lux_low": State(low),
+         "input_number.fresco_lux_high": State(high), "input_number.fresco_backlight_min": State(mn),
+         "input_number.fresco_backlight_max": State(mx), "input_number.fresco_normal_backlight": State(normal)}
+    return render(lvl_t, s, at(12, 0))
+
+
+for lux, want in (("0", "0"), ("1", "0"), ("5", "0"), ("10", "0"), ("15", "10"), ("20", "20"), ("30", "30"), ("50", "40"),
+                  ("70.7", "50"), ("100", "60"), ("200", "75"), ("300", "85"), ("500", "100"), ("501", "100"), ("100000", "100"),
+                  ("-3", "0"), ("0.2", "0")):
+    check(f"lux {lux}", level(lux), want)
+check("levels are multiples of 5", all(int(level(str(v))) % 5 == 0 for v in range(0, 700, 7)), True)
+check("level never decreases as lux rises", [int(level(str(v))) for v in range(0, 700, 7)] ==
+      sorted(int(level(str(v))) for v in range(0, 700, 7)), True)
+check("custom min 20 / max 80: low end", level("5", mn="20", mx="80"), "20")
+check("custom min 20 / max 80: high end", level("900", mn="20", mx="80"), "80")
+check("custom min 20 / max 80: midpoint", level("70.7", mn="20", mx="80"), "50")
+check("custom low 100 / high 1000: at 100", level("100", low="100", high="1000"), "0")
+check("custom low 100 / high 1000: at 1000", level("1000", low="100", high="1000"), "100")
+check("lux low 0 is held at 1 (no ln(0))", level("5", low="0", high="100"), "35")
+check("high == low: below is min", level("99", low="100", high="100"), "0")
+check("high == low: at it is max", level("100", low="100", high="100"), "100")
+check("high < low: below high is min", level("50", low="500", high="100"), "0")
+check("high < low: at high is max", level("100", low="500", high="100"), "100")
+check("min 30, max 30: always 30", (level("1", mn="30", mx="30"), level("1000", mn="30", mx="30")), ("30", "30"))
+for bad in ("unavailable", "unknown", "", "abc"):
+    check(f"smoothed lux {bad!r} -> normal backlight", level(bad), "70")
+check("sensor gone, normal 55 -> 55", level("unavailable", normal="55"), "55")
+check("helpers missing -> defaults still work", render(lvl_t, {"sensor.fresco_lux_smoothed": State("500")}, at(12, 0)), "100")
+check("level sensor uses the smoothed lux, not the raw sensor", LUX in lvl_t, False)
+check("night follows lux too: no sun entity used", "sun." in ART_RAW, False)
+check("no weather entity is used", "weather." in ART_RAW, False)
 check("motion comes from the Sonoff sensor", "binary_sensor.sonoff_snzb_03pr2" in yaml.safe_dump(a["automation"]) and "heat_commander" not in yaml.safe_dump(a), True)
-s = evaluate(base_store((6, 0), (20, 30)), at(12, 0))
-check("stay-on minutes in block 2", s["sensor.fresco_stay_on_minutes"].state, "15")
+print("  sample curve:", {v: level(str(v)) for v in (0, 5, 10, 20, 30, 70, 100, 300, 500, 800)})
+
+print("\n3d. Helpers")
+for hid, mn_, mx_ in (("fresco_stay_on", 1, 240), ("fresco_backlight_min", 0, 100), ("fresco_backlight_max", 0, 100)):
+    check(f"{hid} range", (a["input_number"][hid]["min"], a["input_number"][hid]["max"]), (mn_, mx_))
+check("stay-on is a box in minutes", (a["input_number"]["fresco_stay_on"]["mode"], a["input_number"]["fresco_stay_on"]["unit_of_measurement"]), ("box", "min"))
+check("no helper has an initial: value (edits survive restarts)", [(d, k) for d in ("input_number", "input_boolean", "input_datetime", "input_select", "input_text")
+                                                                  for k, v in a[d].items() if "initial" in (v or {})], [])
+check("quiet window datetimes are time only", sorted((k, v["has_date"], v["has_time"]) for k, v in a["input_datetime"].items() if "quiet" in k),
+      sorted((f"fresco_quiet{n}_{e}", False, True) for n in (1, 2) for e in ("start", "end")))
+
 
 def auto(alias):
     """Find an automation by alias, so reordering the file doesn't break the checks."""
@@ -297,7 +309,6 @@ def find_cond(conds, needle):
         if needle in src:
             return src
     raise KeyError(needle)
-
 
 print("\n3f. Backlight scripts (helper on the TV, art gate, restore)")
 import base64, hashlib, importlib.util, io, re, zipfile, zlib
@@ -483,15 +494,20 @@ for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.
                   ("com.netflix.ninja", "False"), (None, "False")):
     check(f"resume acts when {app} is in front", render(home, {"media_player.family_room": State("on", {"app_id": app} if app else {})}, now), want)
 
-print("\n3h. Off automation stay-on timing (stay 15 min)")
+print("\n3h. Off automation reads the stay-on helper directly (15 min here)")
 off = auto("Fresco - Off After Stay-On Time")
 off_t = find_cond(off["conditions"], "last_changed")
 for motion, mins, want in (("off", 14, "False"), ("off", 15, "True"), ("off", 40, "True"),
                            ("unavailable", 20, "True"),  # HomeKit drop must not keep the TV on
                            ("on", 40, "False")):
     s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)),
-         "sensor.fresco_stay_on_minutes": State("15")}
+         "input_number.fresco_stay_on": State("15")}
     check(f"motion {motion} for {mins} min", render(off_t, s, now), want)
+for stay, mins, motion, want in (("30", 20, "off", "False"), ("30", 31, "off", "True"), ("1", 2, "off", "True"), ("240", 200, "off", "False"),
+                                 ("unavailable", 14, "off", "False"), ("unavailable", 15, "off", "True")):  # unset helper -> 15
+    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
+    check(f"stay-on {stay}, motion {motion} for {mins} min", render(off_t, s, now), want)
+check("off reads input_number.fresco_stay_on", "input_number.fresco_stay_on" in off_t, True)
 check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")
 
 print("\n3j. Showing-art and off-eligible guards")
@@ -517,38 +533,98 @@ for tv, adb, want in (("off", "playing", "True"), ("unavailable", "playing", "Fa
     s = {"media_player.family_room": State(tv), "media_player.android_tv_192_168_0_133": State(adb)}
     check(f"tv={tv} adb={adb}", render(tv_off, s, now), want)
 check("Cast entity not used anywhere", "googletv6032" in yaml.safe_dump(a), False)
-check("brightness automation ignores restart", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
-check("defaults script never switches the master on", "fresco_automation_enabled" in yaml.safe_dump(b["script"]["fresco_load_default_schedule"]), False)
+check("brightness automation ignores restart", sorted(auto("Fresco - Apply Lux-Driven Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
 
-print("\n3i. Load-defaults script: render every action for every block (as HA's repeat would)")
-rep = b["script"]["fresco_load_default_schedule"]["sequence"][0]["repeat"]
-expect_entity = {
-    "input_select.select_option": ("option", None),
-    "input_datetime.set_datetime": ("time", None),
-}
-for item in rep["for_each"]:
-    n = item["n"]
-    for step in rep["sequence"]:
-        action = render(step["action"], {}, at(12, 0), repeat={"item": item})
-        eid = render(step["target"]["entity_id"], {}, at(12, 0), repeat={"item": item})
-        data = {k: render(str(v), {}, at(12, 0), repeat={"item": item}) for k, v in step.get("data", {}).items()}
-        ok_eid = eid.startswith(("input_", )) and f"fresco_block{n}_" in eid
-        if action == "input_number.set_value":
-            try:
-                float(data["value"])
-                ok_val = True
-            except ValueError:
-                ok_val = False
-        elif action == "input_select.select_option":
-            ok_val = data["option"] in ("Fixed time", "Sunrise", "Sunset")
-        elif action == "input_datetime.set_datetime":
-            ok_val = len(data["time"]) == 8 and data["time"][2] == ":"
-        else:
-            ok_val = action in ("input_boolean.turn_on", "input_boolean.turn_off")
-        if not (ok_eid and ok_val):
-            check(f"block {n} {action} {eid} {data}", False, True)
-print(f"  rendered {len(rep['for_each']) * len(rep['sequence'])} actions; failures above if any")
-check("block 1 backlight value", render(rep["sequence"][3]["data"]["value"], {}, at(12, 0), repeat={"item": rep["for_each"][0]}), "85")
+print("\n3i. Load-defaults script: render every action, check the values, never touch the master switch")
+ld = a["script"]["fresco_load_defaults"]["sequence"]
+got_vals = {}
+bad = []
+for step in ld:
+    action = render(step["action"], {}, at(12, 0))
+    eid = render(step["target"]["entity_id"], {}, at(12, 0))
+    data = {k: render(str(v), {}, at(12, 0)) for k, v in step.get("data", {}).items()}
+    domain, _, obj = eid.partition(".")
+    ok = action.startswith(domain + ".") and obj in a.get(domain, {})
+    if action == "input_number.set_value":
+        h = a["input_number"][obj]
+        ok = ok and h["min"] <= float(data["value"]) <= h["max"]
+        got_vals[eid] = float(data["value"])
+    elif action == "input_datetime.set_datetime":
+        ok = ok and set(data) == {"time"} and re.fullmatch(r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9]", data["time"]) is not None
+        got_vals[eid] = data["time"]
+    elif action in ("input_boolean.turn_on", "input_boolean.turn_off"):
+        got_vals[eid] = action.endswith("on")
+    elif action == "input_text.set_value":
+        ok = ok and len(data["value"]) <= a["input_text"][obj]["max"]
+        got_vals[eid] = data["value"]
+    else:
+        ok = False
+    if not ok:
+        bad.append((action, eid, data))
+check("every action is valid and targets an existing helper", bad, [])
+print(f"  rendered {len(ld)} actions")
+check("values set", got_vals, {
+    "input_boolean.fresco_quiet1_enabled": True, "input_datetime.fresco_quiet1_start": "23:00:00", "input_datetime.fresco_quiet1_end": "07:00:00",
+    "input_boolean.fresco_quiet2_enabled": False, "input_datetime.fresco_quiet2_start": "13:00:00", "input_datetime.fresco_quiet2_end": "15:00:00",
+    "input_number.fresco_stay_on": 15.0, "input_number.fresco_lux_low": 10.0, "input_number.fresco_lux_high": 500.0,
+    "input_number.fresco_backlight_min": 0.0, "input_number.fresco_backlight_max": 100.0, "input_number.fresco_normal_backlight": 70.0,
+    "input_text.fresco_art_app_ids": "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui",
+    "input_boolean.fresco_resume_enabled": True})
+check("defaults script never touches the master switch", "fresco_automation_enabled" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
+check("defaults script leaves the manual slider alone", "fresco_manual_backlight" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
+
+print("\n3m. Removed entities are gone")
+REMOVED = ["fresco_block", "fresco_sky", "fresco_room_dim", "fresco_room_dark", "fresco_overcast_lux", "fresco_dark_lux",
+           "fresco_schedule_block", "fresco_stay_on_minutes", "fresco_load_default_schedule", "load default schedule",
+           "scheduled backlight", "start_today", "sky detection", "New-FrescoBlocks", "fresco_art_blocks"]
+for nm, raw in (("fresco_art.yaml", ART_RAW), ("dashboard_fresco.yaml", DASH_RAW)):
+    check(f"{nm}: no removed entity or alias", [r for r in REMOVED if r.lower() in raw.lower()], [])
+check("blocks file and generator are deleted", [p for p in ("homeassistant/packages/fresco_art_blocks.yaml", "scripts/New-FrescoBlocks.ps1") if (ROOT / p).exists()], [])
+check("kept: manual slider and read button", ("fresco_manual_backlight" in a["input_number"], "fresco_read_backlight" in a["script"]), (True, True))
+
+print("\n3n. Every entity the dashboard shows exists")
+
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+known = set()
+for dom in ("input_boolean", "input_datetime", "input_number", "input_select", "input_text", "script"):
+    known |= {f"{dom}.{k}" for k in a.get(dom, {})}
+for g in a["template"]:
+    for kind in ("sensor", "binary_sensor"):
+        known |= {f"{kind}.{slug(e['name'])}" for e in g.get(kind, [])}
+known |= {f"automation.{slug(x['alias'])}" for x in a["automation"]}
+
+
+def dash_entities(o):
+    if isinstance(o, dict):
+        if isinstance(o.get("entity"), str):
+            yield o["entity"]
+        if o.get("perform_action"):
+            yield o["perform_action"]
+        for v in o.values():
+            yield from dash_entities(v)
+    elif isinstance(o, list):
+        for v in o:
+            if isinstance(v, str):
+                yield v
+            else:
+                yield from dash_entities(v)
+
+
+used = sorted(set(dash_entities(docs["dashboard_fresco.yaml"])))
+missing = [e for e in used if e not in known and not e.startswith(("sensor.sonoff_", "binary_sensor.sonoff_"))]
+check("dashboard entities all exist in the package (or are Sonoff sensors)", missing, [])
+print(f"  dashboard references {len(used)} entities")
+cards = docs["dashboard_fresco.yaml"]["cards"]
+check("dashboard: three cards, titles and button", ([c.get("title") or c["type"] for c in cards], cards[2]["tap_action"]["perform_action"], "confirmation" in cards[2]["tap_action"]),
+      (["Fresco art TV", "Quiet windows (no auto-on)", "button"], "script.fresco_load_defaults", True))
+check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
+      sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
+pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))
+check("every fresco_ entity named in the package exists (quiet-window names are built in a loop)", sorted(e for e in pk if e not in known and not e.endswith("fresco_quiet")), [])
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

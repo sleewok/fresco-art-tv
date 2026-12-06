@@ -1,12 +1,12 @@
 # Fresco art TV: project plan and status
 
-Last updated: 2026-12-02 (picture-backlight helper, screensaver mode, live-tested). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
+Last updated: 2026-12-06 (lux-driven backlight and quiet windows replace the schedule). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
 The onn Fresco 65" art TV in the family room (model R10G, Android 14) should:
 1. Turn on and show art when someone comes into the room, using the Sonoff SNZB-03PR2 motion sensor.
 2. Show art from the Fresco's own Gallery app (Art Gallery slideshow).
-3. Set its backlight from a schedule: time of day, sunrise and sunset, and clear / overcast / rain.
+3. Set its backlight from the room light (lux), with quiet windows that stop motion from waking it.
 4. Turn off a set time after the room is empty, and only while it is showing art or sitting on the home screen.
 5. Bring Gallery back if the TV is switched off while Gallery is running and later switched on again.
 
@@ -21,18 +21,18 @@ Home Assistant (HA) is the only hub.
 | ADB port 5555 after a TV reboot | **Survives.** The TV re-opens 5555 at boot (`service.adb.tcp.port=5555`), and HA reconnected on its own about 90 s after the reboot. |
 | Start art from HA | **Verified.** It asks the TV which screen is in front and takes one step at a time. Art page: 1 Enter. Dashboard: 2 Enters. Home screen: launch. Another app: left alone for resume, replaced for motion-on. |
 | Backlight from HA | **Verified (2026-12-02).** Sets the TV's picture backlight with a helper program on the TV: no key presses, nothing on screen, under Gallery and the screensaver. Only acts while art is in front. The normal backlight (default 70) is put back 20 s after art ends. The value survives a TV reboot. |
-| Manual backlight slider | **Added 2026-12-06.** `input_number.fresco_manual_backlight` on the dashboard sets the TV's picture backlight at once, under either art method and outside art. The scheduled apply may overwrite it at the next block or sky-tier change. "Read backlight from TV" refreshes the slider. |
-| Screensaver mode | **Verified from HA.** The "Screensaver" choice presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the scheduled level. The old ambient_adb option was removed (it can't work on this TV). Pick Gallery app or Screensaver in "Fresco art app" on the dashboard. Resume after a power cycle is verified; the off timer qualifies it as art (a real shutdown is not yet waited out). |
+| Manual backlight slider | **Added 2026-12-06.** `input_number.fresco_manual_backlight` on the dashboard sets the TV's picture backlight at once, under either art method and outside art. The lux-driven apply may overwrite it whenever the target level changes. "Read backlight from TV" refreshes the slider. |
+| Screensaver mode | **Verified from HA.** The "Screensaver" choice presses BACK on the home screen, one press at a time, until the screensaver is in front, then applies the lux-driven level. The old ambient_adb option was removed (it can't work on this TV). Pick Gallery app or Screensaver in "Fresco art app" on the dashboard. Resume after a power cycle is verified; the off timer qualifies it as art (a real shutdown is not yet waited out). |
 | Sleep / wake | **Verified.** ADB SLEEP turns the TV off within about 3 s. Android TV Remote turn_on and the motion-on actions wake it. |
 | Resume after power-on | **Verified.** It acts when the TV comes back to the home screen or into Gallery (the remote's power button often lands on Gallery's art page, which then needs one Enter). |
 | Motion-on actions | **Verified** with the conditions skipped, because it was block 6 (no auto-on overnight). The TV went from asleep to the slideshow with the backlight at 35. |
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
-| Schedule and sky tiers | **Working in HA.** Starts follow sunrise and sunset. The sky override switched the backlight target (rain 30, clear 35). |
-| Dashboard | **Added** as a new sidebar dashboard, "Fresco art TV" (`/fresco-art`). The defaults button asks for confirmation. |
+| Lux backlight and quiet windows | **Replaced the six-block schedule and sky tiers (2026-12-06).** Backlight = log-scale curve of the smoothed room lux between lux low and lux high; two quiet windows only block motion-on. Offline checks pass; deployed and live-tested for the numbers (not yet watched on a real art evening). Lux thresholds are guesses until the sensor is placed. |
+| Dashboard | **Hand-written, three cards** in the sidebar dashboard "Fresco art TV" (`/fresco-art`): settings and light, quiet windows, and a Load defaults button that asks for confirmation. |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
 
 ## What is installed in Home Assistant
-- `/config/packages/fresco_art.yaml` and `/config/packages/fresco_art_blocks.yaml`, matching this repo.
+- `/config/packages/fresco_art.yaml`, matching this repo. (`fresco_art_blocks.yaml` was removed on 2026-12-06.)
 - `configuration.yaml` has `homeassistant: packages: !include_dir_named packages`. The original is backed up as `configuration.yaml.bak-20261201-fresco`.
 - **Integrations:**
   - Android TV Remote: "Family Room".
@@ -44,7 +44,10 @@ Home Assistant (HA) is the only hub.
 | Role | Entity |
 | --- | --- |
 | Motion | `binary_sensor.sonoff_snzb_03pr2` (ZHA) |
-| Light (lux) | `sensor.sonoff_snzb_03pr2_illuminance` |
+| Light (lux) | `sensor.sonoff_snzb_03pr2_illuminance`, smoothed into `sensor.fresco_lux_smoothed`, then `sensor.fresco_backlight_level` |
+| Quiet windows | `input_boolean.fresco_quiet{1,2}_enabled`, `input_datetime.fresco_quiet{1,2}_start` / `_end`, giving `binary_sensor.fresco_auto_on_allowed_now` |
+| Stay on | `input_number.fresco_stay_on` |
+| Curve settings | `input_number.fresco_lux_low`, `fresco_lux_high`, `fresco_backlight_min`, `fresco_backlight_max`, `fresco_normal_backlight` |
 | TV on/off and foreground app | `media_player.family_room` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
 | Key presses | `remote.family_room` |
 | Shell commands, wake/sleep, backlight | `media_player.android_tv_192_168_0_133` (ADB). Its own `off` state is unreliable: it reads "off" on the home screen. It is only used as a fallback signal. |
@@ -70,7 +73,7 @@ Home Assistant (HA) is the only hub.
 
 ### Phase 3: go live. **In progress.**
 - [x] Dashboard added.
-- [x] Master switch on, with the default schedule.
+- [x] Master switch on (the old six-block schedule was replaced by the lux curve on 2026-12-06).
 - [x] **First real off.** Seen 2026-12-02 00:07, exactly stay-on after motion cleared.
 - [x] **First real morning** (2026-12-02, about 08:06): the TV woke from overnight standby and showed art at block 1's level, going by the TV's log.
 - [x] **Screensaver mode** (2026-12-02): the Android TV Remote entity reports `com.google.android.apps.tv.dreamx` during the screensaver, which is in the art list, so the off timer treats it as art. Resume works: with Screensaver selected, a power off/on goes back to the screensaver in about 4 s (HOME first if the TV lands in Gallery, then BACK). Still to see: a real off-timer shutdown while the screensaver is showing (the rule is satisfied by the states above; not waited out).
@@ -81,24 +84,23 @@ Home Assistant (HA) is the only hub.
   - watch a show while sitting still: never interrupted;
   - switch on from the remote to watch something: Gallery must not take over unless you stay on the home screen for 10 s after a Gallery shutdown.
 - [ ] **Tune after a few days:**
-  - levels per block and sky tier;
-  - sun offsets, in case ridges hide the sun early;
-  - stay-on minutes;
-  - the two lux thresholds (overcast and dark).
+  - lux low and lux high (read "Room light, smoothed" on a bright and a dim day, once the sensor is placed), and the minimum and maximum backlight;
+  - the quiet windows;
+  - stay-on minutes.
 
 ### Phase 4: later (decided, not started)
-- **Light sensor and motion: live 2026-12-06.** The Sonoff SNZB-03PR2 (ZHA) replaced the ecobee for motion and the weather for sky tiers. To do: place the sensor, read it on a clear and a grey day, and set "Overcast below" and "Dark below" (defaults 100 and 30 lx are guesses). Not yet seen: a real walk-in waking the TV from this sensor.
+- **Light sensor and motion: live 2026-12-06.** The Sonoff SNZB-03PR2 (ZHA) replaced the ecobee for motion and the weather for sky tiers. To do: place the sensor, read it on a bright and a dim day, and set lux low and lux high (defaults 10 and 500 are guesses; it reads about 30 lx by day where it sits now). Not yet seen: a real walk-in waking the TV from this sensor.
 - **Voice overrides (Alexa and Google):**
   - Expose a template light called "Art TV". On wakes the TV and starts Gallery. Off sleeps it and holds off motion. Brightness % sets a backlight override.
   - Also expose an "art automation" switch.
   - Route: Home Assistant Cloud (Nabu Casa) is easiest. Free manual Alexa and Google setups, or a Matter bridge, are the alternatives.
-  - Still to decide: whether an override lasts until the next block starts or for N hours.
+  - Still to decide: whether an override lasts until the next light change or for N hours.
 
 ## Rollback
-- **Stop everything now:** switch off `input_boolean.fresco_automation_enabled`, from the "Fresco art TV" dashboard. This stops motion-on, the off timer, scheduled backlight and resume. The shutdown bookkeeping keeps running, and it never touches the TV.
+- **Stop everything now:** switch off `input_boolean.fresco_automation_enabled`, from the "Fresco art TV" dashboard. This stops motion-on, the off timer, the lux-driven backlight and resume. The shutdown bookkeeping keeps running, and it never touches the TV.
 - **Stop one part:** disable that automation in Settings > Automations.
 - **Remove the package:**
-  1. Delete both files from `/config/packages/`.
+  1. Delete `fresco_art.yaml` from `/config/packages/`.
   2. Restore `configuration.yaml` from `configuration.yaml.bak-20261201-fresco`, or remove the `homeassistant: packages:` lines.
   3. Check configuration, then restart.
   4. Delete the "Fresco art TV" dashboard if you no longer want it.
@@ -110,10 +112,9 @@ Home Assistant (HA) is the only hub.
 ## Decisions made
 - HA only. Motion and light come from one Zigbee sensor (Sonoff SNZB-03PR2, ZHA). The ecobee and the weather are no longer used.
 - Art comes from the native Gallery app. Google Ambient Mode is a fallback method.
-- **Backlight uses the Gallery app's slider, not Android brightness.** The slider overrides the system setting while the slideshow runs. Slider 0 = 20% output and 100 = full output.
-- The schedule has 6 blocks: fixed time, or sunrise / sunset Ã‚Â± offset. Each block has three sky tiers: clear, overcast and rain.
-- Overcast and rain levels default lower than clear.
-- Stay-on is set per block and counted from when the sensor stops reporting motion. The sensor waits 60 s (its own setting) before it reports clear.
+- **Backlight is the TV's picture backlight, not Android brightness or Gallery's slider** (see CHANGES.md row 18).
+- The backlight comes from the room light, not a schedule: a log-scale curve of the smoothed lux between lux low (minimum) and lux high (maximum), rounded to 5. Two quiet windows only stop motion from turning the TV on.
+- Stay-on is one setting and counted from when the sensor stops reporting motion. The sensor waits 60 s (its own setting) before it reports clear.
 - **Wake and sleep:** wake with Android TV Remote plus ADB WAKEUP; sleep with ADB SLEEP. Cast is not used.
 - **Resume also fires after the off timer shut the TV down,** as you asked. Mitigations:
   - It runs only once per shutdown.
@@ -127,13 +128,12 @@ Home Assistant (HA) is the only hub.
 - **The TV's 60-minute sleep timer** may switch art off in an occupied room. Continuous presence doesn't re-trigger motion-on (Phase 3 item).
 - **Wake from overnight deep standby** is unverified until the first morning (Phase 3 item).
 - **The Gallery key sequence assumes the menu order** Playback Modes, Frame, Backlight. A Gallery update could change it. The slideshow check limits the damage to the slideshow's own menu.
-- **The lux thresholds are guesses** until the sensor is placed and read on a clear and a grey day. A sensor in a dim spot would read every day as overcast.
-- **Sun-relative blocks can reorder with large offsets.** With the defaults at this latitude they stay in order.
+- **The lux thresholds are guesses** until the sensor is placed and read on a bright and a dim day. A sensor in a dim spot would keep the backlight low all day.
 
 ## Maintenance
-- Change the number of blocks or their defaults: edit the table in `scripts/New-FrescoBlocks.ps1`, then run it. This regenerates `fresco_art_blocks.yaml` and the dashboard YAML. The live dashboard at `/fresco-art` has to be updated by hand: paste the regenerated YAML.
+- Everything is hand-written: the package and `homeassistant/dashboard_fresco.yaml`. The live dashboard at `/fresco-art` has to be updated by hand when that file changes: paste it into the raw configuration editor.
 - Check before deploying: `tests/validate_ha.py` (see README for setup).
 - Deploy:
-  1. Copy both package files to `/config/packages/` on the HA host's `config` share.
+  1. Copy `fresco_art.yaml` to `/config/packages/` on the HA host's `config` share.
   2. In Developer Tools > YAML, run Check configuration.
   3. Reload Automations, Scripts, Template entities and the input helpers, or restart.
