@@ -542,6 +542,42 @@ views:
                 icon: mdi:timer-sand
 
       - type: grid
+        cards:
+          - type: heading
+            heading: Device settings
+            heading_style: title
+            icon: mdi:television-cog
+          - type: markdown
+            content: >-
+              For a TV that is not the onn Fresco. An empty box means the built-in default
+              named in its label, so nothing needs setting on the Fresco. Change a box only
+              when this TV differs: its home screen app ids, the TV-input app id and read
+              command, the wake and sleep commands (ADB shell), and the Gallery app package
+              and launch component. Package ids come from the Find-GalleryPackage script or
+              Developer tools > States > the Remote media player's app_id.
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_text.fresco_home_app_ids
+                name: Home screen app ids
+              - entity: input_text.fresco_input_app_id
+                name: TV-input app id (HDMI / AV)
+              - entity: input_text.fresco_input_source_command
+                name: Read current input (ADB)
+              - entity: input_text.fresco_wake_command
+                name: Wake command (ADB)
+              - entity: input_text.fresco_sleep_command
+                name: Sleep command (ADB)
+              - entity: input_text.fresco_gallery_package
+                name: Gallery app package
+              - entity: input_text.fresco_gallery_launch
+                name: Gallery launch component
+              - entity: input_text.fresco_screensaver_package
+                name: Screensaver package
+              - entity: input_text.fresco_art_app_ids
+                name: Art app ids (comma separated)
+
+      - type: grid
         column_span: 3
         cards:
           - type: heading

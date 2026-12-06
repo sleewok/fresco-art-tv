@@ -24,6 +24,12 @@
 #                                             notify.mobile_app_<your phone>). Optional: if it
 #                                             does not exist, only the push fails
 #
+# B. DEVICE SETTINGS are helpers, not code (dashboard, Status tab, "Device settings"):
+#    home-screen app ids, art app ids, Gallery package and launch component, the TV-input app
+#    id and its read command, the wake and sleep commands. An empty one falls back to the value
+#    this package was built with (the onn Fresco's), so nothing needs setting on that TV.
+#    script.fresco_load_device_defaults writes them out so you can see and edit them.
+#
 # Requires Home Assistant 2024.10 or newer (triggers: / actions: syntax, last_reported).
 # =============================================================================
 #
@@ -38,6 +44,8 @@
 #   5. Run script.fresco_load_defaults once (it does NOT switch the automation on), then
 #      edit everything from the dashboard cards in ../dashboard_fresco.yaml.
 #      Edited values persist across restarts (the helpers deliberately have no `initial:`).
+#      Adding the device helpers to an existing install: do nothing (empty means the default)
+#      or run script.fresco_load_device_defaults, which leaves every other setting alone.
 #
 # How it decides:
 #   - Backlight follows the room light: sensor.fresco_lux_smoothed (a running average of
@@ -298,6 +306,51 @@ input_text:
     # no `initial:`, so your edits survive restarts). Which app_id the Android TV Remote
     # entity really reports while art plays is UNVERIFIED: check it in Phase 2.
     max: 255
+  fresco_home_app_ids:
+    name: Fresco home screen app IDs (comma separated)
+    # Device setting. app_id values of the TV's home screen (launcher). Empty = the Google TV / Android TV launchers.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_gallery_package:
+    name: Fresco Gallery app package
+    # Device setting. Package of the Gallery art app ("Gallery app" method, onn Fresco). Empty = com.mk.tv.gallery.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_gallery_launch:
+    name: Fresco Gallery launch component
+    # Device setting. package/activity started to open the Gallery app. Empty = com.mk.tv.gallery/.ui.main.SplashActivity.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_screensaver_package:
+    name: Fresco screensaver package
+    # Device setting. app_id the TV reports while its screensaver runs (used to remember art at shutdown). Empty = com.google.android.apps.tv.dreamx.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_input_app_id:
+    name: Fresco TV-input app ID
+    # Device setting. app_id reported while an HDMI / AV input is in front. Empty = com.realtek.tv.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_input_source_command:
+    name: Fresco TV-input read command (ADB)
+    # Device setting. Shell command that prints the current input (HDMI1 ...). Empty = settings get global current_source.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_wake_command:
+    name: Fresco wake command (ADB)
+    # Device setting. Shell command that wakes the TV. Empty = input keyevent 224.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_sleep_command:
+    name: Fresco sleep command (ADB)
+    # Device setting. Shell command that puts the TV to sleep. Empty = input keyevent 223.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_custom_launch_command:
+    name: Fresco custom art launch command (ADB)
+    # Device setting. Used only by the "Custom app" art method: the shell command that opens your art app, for example monkey -p your.package -c android.intent.category.LAUNCHER 1. No default.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
 
 template:
   - binary_sensor:
@@ -334,7 +387,7 @@ template:
       - name: Fresco off eligible
         unique_id: fresco_off_eligible
         state: >
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
           {{ is_state('binary_sensor.fresco_showing_art', 'on')
              or state_attr('media_player.your_tv_remote_player', 'app_id') in home }}
 
@@ -360,9 +413,9 @@ template:
           {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
           {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
           {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
           {% if tv in ['off', 'unavailable', 'unknown'] %}Off
-          {% elif app == 'com.realtek.tv' %}{% if src | regex_match('^HDMI[1-3]$') %}HDMI {{ src[-1] }}{% elif src in ['', 'NULL', 'UNKNOWN', 'UNAVAILABLE'] %}Unknown input{% else %}AV / Live TV{% endif %}
+          {% elif app == tvapp %}{% if src | regex_match('^HDMI[1-3]$') %}HDMI {{ src[-1] }}{% elif src in ['', 'NULL', 'UNKNOWN', 'UNAVAILABLE'] %}Unknown input{% else %}AV / Live TV{% endif %}
           {% elif app in home %}Home
           {% elif app in art %}Art
           {% elif app == '' %}Not known
@@ -374,9 +427,9 @@ template:
             {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
             {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
             {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-            {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+            {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
             {% if tv in ['off', 'unavailable', 'unknown'] or app in home or app in art or app == '' %}not needed
-            {% elif app == 'com.realtek.tv' %}{{ 'yes' if is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') else 'no' }}
+            {% elif app == tvapp %}{{ 'yes' if is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') else 'no' }}
             {% else %}{{ 'yes' if is_state('input_boolean.fresco_takeover_apps', 'on') else 'no' }}
             {% endif %}
           app_id: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) }}"
@@ -676,7 +729,7 @@ script:
         target:
           entity_id: media_player.your_tv_adb_player
         data:
-          command: settings get global current_source
+          command: "{{ states('input_text.fresco_input_source_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'settings get global current_source' }}"
         continue_on_error: true
       # A short plain word (no spaces: HDMI1, AV, null), otherwise the helper keeps its last value (an error text or an
       # empty reply must never overwrite it).
@@ -744,8 +797,10 @@ script:
                   - condition: template
                     value_template: >-
                       {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
-                      {{ 'com.mk.tv.gallery' in r
-                         or (takeover | default(false) | bool and 'launcherx' not in r and 'tvlauncher' not in r and 'DreamActivity' not in r) }}
+                      {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                      {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                      {{ gp in r
+                         or (takeover | default(false) | bool and not (home | select('in', r) | list | length > 0) and 'DreamActivity' not in r) }}
                 then:
                   - action: androidtv.adb_command
                     target:
@@ -756,7 +811,8 @@ script:
                   - condition: template
                     value_template: >-
                       {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
-                      {{ not ('launcherx' in r or 'tvlauncher' in r) }}
+                      {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                      {{ not (home | select('in', r) | list | length > 0) }}
                 then:
                   - action: logbook.log
                     data:
@@ -828,11 +884,13 @@ script:
                     - variables:
                         screen: >-
                           {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
                           {% if 'ImagePlayActivity' in r %}slideshow
-                          {% elif 'ArtistGalleryActivity' in r or 'com.mk.tv.gallery/.ui.main.MainActivity' in r %}gallery_page
-                          {% elif 'com.mk.tv.gallery/' in r %}gallery_loading
-                          {% elif 'launcherx' in r or 'tvlauncher' in r %}home
-                          {% elif 'com.realtek.tv/' in r %}tv_input
+                          {% elif 'ArtistGalleryActivity' in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
+                          {% elif (gp ~ '/') in r %}gallery_loading
+                          {% elif home | select('in', r) | list | length > 0 %}home
+                          {% elif (tvapp ~ '/') in r %}tv_input
                           {% else %}other
                           {% endif %}
                     - choose:
@@ -866,7 +924,7 @@ script:
                               target:
                                 entity_id: media_player.your_tv_adb_player
                               data:
-                                command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+                                command: "am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }}"
                             - delay:
                                 seconds: 8
                   # Re-reads the last answer from the TV (the variables above are local
@@ -874,8 +932,10 @@ script:
                   # taking over, or after 7 rounds (a full launch from an HDMI input needs 5).
                   until: >-
                     {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                    {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                    {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
                     {{ 'ImagePlayActivity' in r or repeat.index >= 7
-                       or ('com.mk.tv.gallery/' not in r and 'launcherx' not in r and 'tvlauncher' not in r
+                       or ((gp ~ '/') not in r and not (home | select('in', r) | list | length > 0)
                            and not (takeover | default(false) | bool)) }}
               - if:
                   - condition: template
@@ -896,6 +956,57 @@ script:
                   level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
                   require_art: false
                   mark: true
+
+  # ---------------------------------------------------------------------------
+  # Writes the device settings (input_text.fresco_home_app_ids ... fresco_sleep_command) with
+  # the values this package was built with (the onn Fresco's). Touches nothing else, so it is
+  # safe on a running install. Empty settings already behave as these defaults.
+  # ---------------------------------------------------------------------------
+  fresco_load_device_defaults:
+    alias: Fresco - load device defaults
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_home_app_ids
+        data:
+          value: "com.google.android.apps.tv.launcherx,com.google.android.tvlauncher"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_gallery_package
+        data:
+          value: "com.mk.tv.gallery"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_gallery_launch
+        data:
+          value: "com.mk.tv.gallery/.ui.main.SplashActivity"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_screensaver_package
+        data:
+          value: "com.google.android.apps.tv.dreamx"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_input_app_id
+        data:
+          value: "com.realtek.tv"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_input_source_command
+        data:
+          value: "settings get global current_source"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_wake_command
+        data:
+          value: "input keyevent 224"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_sleep_command
+        data:
+          value: "input keyevent 223"
 
   # ---------------------------------------------------------------------------
   # Fills every setting with its starting value. Run once after installing; running it
@@ -1006,6 +1117,8 @@ script:
           entity_id: input_number.fresco_health_silent_hours
         data:
           value: 6
+      # Device settings (home screen app ids, Gallery package, wake / sleep commands ...).
+      - action: script.fresco_load_device_defaults
       # No alert is open.
       - action: input_number.set_value
         target:
@@ -1155,7 +1268,7 @@ script:
         target:
           entity_id: media_player.your_tv_adb_player
         data:
-          command: input keyevent 224
+          command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
 
   # Sleep: ADB SLEEP (keycode 223), the same key the off automation sends.
   fresco_debug_sleep:
@@ -1169,7 +1282,7 @@ script:
         target:
           entity_id: media_player.your_tv_adb_player
         data:
-          command: input keyevent 223
+          command: "{{ states('input_text.fresco_sleep_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 223' }}"
 
   fresco_debug_home:
     alias: Fresco debug - HOME key
@@ -1205,7 +1318,7 @@ script:
         target:
           entity_id: media_player.your_tv_adb_player
         data:
-          command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+          command: "am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }}"
 
   # Sends ONE clearly labelled test alert through the real delivery path (persistent
   # notification id fresco_health_test, and a push to the phone). Records no "sent" time,
@@ -1264,13 +1377,13 @@ automation:
           {% set tv = states('media_player.your_tv_remote_player') %}
           {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
           {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
           {% set off = tv == 'off' or (tv in ['unavailable', 'unknown']
              and states('media_player.your_tv_adb_player') in ['off', 'standby', 'unavailable']) %}
-          {% set on_input = tv == 'on' and app == 'com.realtek.tv'
+          {% set on_input = tv == 'on' and app == tvapp
              and (is_state('input_boolean.fresco_takeover_hdmi1', 'on') or is_state('input_boolean.fresco_takeover_hdmi2', 'on')
                   or is_state('input_boolean.fresco_takeover_hdmi3', 'on') or is_state('input_boolean.fresco_takeover_other_input', 'on')) %}
-          {% set on_app = tv == 'on' and app not in ['', 'com.realtek.tv'] and app not in home and app not in art
+          {% set on_app = tv == 'on' and app not in ['', tvapp] and app not in home and app not in art
              and is_state('input_boolean.fresco_takeover_apps', 'on') %}
           {{ off or on_input or on_app }}
     actions:
@@ -1291,7 +1404,7 @@ automation:
             target:
               entity_id: media_player.your_tv_adb_player
             data:
-              command: input keyevent 224
+              command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
             continue_on_error: true
           # Wait for the TV to come up (the Fresco is slow: 2 GB RAM). Not up after 20 s:
           # wake it once more and give it 25 s. Still not up: say so and stop.
@@ -1311,7 +1424,7 @@ automation:
                 target:
                   entity_id: media_player.your_tv_adb_player
                 data:
-                  command: input keyevent 224
+                  command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
                 continue_on_error: true
               - wait_template: >
                   {{ states('media_player.your_tv_remote_player') not in ['off', 'unavailable', 'unknown'] }}
@@ -1346,8 +1459,8 @@ automation:
                   {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
                   {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
                   {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-                  {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
-                  {% if app == 'com.realtek.tv' %}{{ not is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') }}
+                  {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
+                  {% if app == tvapp %}{{ not is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') }}
                   {% elif app in home or app in art or app == '' %}true
                   {% else %}{{ not is_state('input_boolean.fresco_takeover_apps', 'on') }}
                   {% endif %}
@@ -1413,7 +1526,7 @@ automation:
                 target:
                   entity_id: media_player.your_tv_adb_player
                 data:
-                  command: input keyevent 223
+                  command: "{{ states('input_text.fresco_sleep_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 223' }}"
         default:
           - action: media_player.turn_off
             target:
@@ -1556,7 +1669,7 @@ automation:
       # Art was showing: Gallery by its app_id, or the screensaver, which is known by the
       # "backlight overridden" flag (art in front; it clears 20 s after art ends) because the
       # app_id the Remote entity reports for the screensaver is not known.
-      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in ['com.mk.tv.gallery', 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on'))) else 'off' }}"
+      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery', states('input_text.fresco_screensaver_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on'))) else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
 
@@ -1610,7 +1723,7 @@ automation:
       # Go as soon as the TV reports a screen worth acting on (was a fixed 10 s wait).
       - wait_template: >
           {{ state_attr('media_player.your_tv_remote_player', 'app_id') in
-             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+             ((states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | list + [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery']) }}
         timeout: "00:00:15"
         continue_on_timeout: true
       - delay:
@@ -1623,7 +1736,7 @@ automation:
           - condition: template
             value_template: >
               {{ state_attr('media_player.your_tv_remote_player', 'app_id') not in
-                 ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+                 ((states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | list + [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery']) }}
         then:
           - action: logbook.log
             data:
@@ -1649,12 +1762,11 @@ automation:
       - trigger: state
         entity_id: media_player.your_tv_remote_player
         attribute: app_id
-        to: com.realtek.tv
       - trigger: time_pattern
         minutes: "/1"
     conditions:
       - condition: template
-        value_template: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') == 'com.realtek.tv' }}"
+        value_template: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') == (states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv') }}"
     actions:
       - action: script.fresco_detect_input
 

@@ -92,6 +92,7 @@ def _is_number(x):
 env.filters["is_number"] = _is_number  # HA filter
 env.filters["regex_match"] = lambda v, pat, ignorecase=False: __import__("re").match(pat, str(v), __import__("re").I if ignorecase else 0) is not None  # HA filter
 env.filters["log"] = lambda v, base=2.718281828459045: __import__("math").log(float(v), base)  # HA filter (natural log by default)
+env.filters["regex_replace"] = lambda v, find="", replace="", ignorecase=False: __import__("re").sub(find, replace, str(v), flags=__import__("re").I if ignorecase else 0)  # HA filter
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
 
 
@@ -389,7 +390,7 @@ for act, idx, want in (("com.google.android.apps.tv.dreamx/android.service.dream
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 3, "True")):
     check(f"ambient_back stops? {act.split('/')[-1]} press {idx}", render(rep["until"], {ADBE: RESP(act)}, at(12, 0), repeat={"index": idx}), want)
 check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0].split(";")[0], "input keyevent 4")
-not_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "not ('launcherx'" in x["if"][0]["value_template"])
+not_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "not (home | select" in x["if"][0]["value_template"] and "'DreamActivity' not in r" not in x["if"][0]["value_template"])
 not_home = not_home_if["if"][0]["value_template"]
 check("screensaver: not on the home screen -> logs why and stops the whole run", ([x.get("action") for x in not_home_if["then"] if "action" in x], any("stop" in x for x in not_home_if["then"])),
       (["logbook.log"], True))
@@ -398,7 +399,7 @@ for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "F
                   ("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
                   ("com.netflix.ninja/.MainActivity", "True")):
     check(f"ambient_back sends BACK only from home (stops otherwise): {act.split('/')[-1]}", render(not_home, {ADBE: RESP(act)}, at(12, 0)), want)
-go_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "'com.mk.tv.gallery' in r" in x["if"][0]["value_template"])
+go_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "gp in r" in x["if"][0]["value_template"])
 go_home_t = go_home_if["if"][0]["value_template"]
 # (activity, takeover, HOME first?)
 for act, tko, want in (("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", False, "True"),      # power-on landed in Gallery
@@ -561,7 +562,7 @@ for stay, mins, motion, want in (("30", 20, "off", "False"), ("30", 31, "off", "
     s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
     check(f"stay-on {stay}, motion {motion} for {mins} min", render(off_t, s, now), want)
 check("off reads input_number.fresco_stay_on", "input_number.fresco_stay_on" in off_t, True)
-check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")
+check("off uses ADB SLEEP when ADB is up", render(off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], {}, now), "input keyevent 223")
 
 print("\n3j. Showing-art and off-eligible guards")
 ids = "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
@@ -603,7 +604,9 @@ check("brightness automation ignores restart", sorted(auto("Fresco - Apply Sched
 check("brightness automation ignores going unavailable too (template reload)", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_to", [])), ["unavailable", "unknown"])
 
 print("\n3i. Load-defaults script: render every action, check the values, never touch the master switch")
-ld = a["script"]["fresco_load_defaults"]["sequence"]
+DEV_STEPS = a["script"]["fresco_load_device_defaults"]["sequence"]
+check("load defaults calls the device-defaults script exactly once", [x["action"] for x in a["script"]["fresco_load_defaults"]["sequence"]].count("script.fresco_load_device_defaults"), 1)
+ld = [y for x in a["script"]["fresco_load_defaults"]["sequence"] for y in (DEV_STEPS if x["action"] == "script.fresco_load_device_defaults" else [x])]
 got_vals = {}
 bad = []
 for step in ld:
@@ -639,6 +642,10 @@ check("values set", got_vals, {
     "input_boolean.fresco_resume_enabled": True,
     "input_boolean.fresco_takeover_hdmi1": False, "input_boolean.fresco_takeover_hdmi2": False, "input_boolean.fresco_takeover_hdmi3": False,
     "input_boolean.fresco_takeover_other_input": True, "input_boolean.fresco_takeover_apps": False,
+    "input_text.fresco_home_app_ids": "com.google.android.apps.tv.launcherx,com.google.android.tvlauncher", "input_text.fresco_gallery_package": "com.mk.tv.gallery",
+    "input_text.fresco_gallery_launch": "com.mk.tv.gallery/.ui.main.SplashActivity", "input_text.fresco_screensaver_package": "com.google.android.apps.tv.dreamx",
+    "input_text.fresco_input_app_id": "com.realtek.tv", "input_text.fresco_input_source_command": "settings get global current_source",
+    "input_text.fresco_wake_command": "input keyevent 224", "input_text.fresco_sleep_command": "input keyevent 223",
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
     "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
     **{f"input_number.fresco_health_{k}_sent": 0.0 for k in ("offline", "silent", "battery_low", "battery_critical")}})
@@ -755,8 +762,9 @@ check("set-backlight script: sends the test level, require_art false, to the set
       (dsl["action"], render(dsl["data"]["level"], dstore, at(12, 0)), dsl["data"]["require_art"]), ("script.fresco_set_picture_backlight", "40", False))
 check("set-backlight script: level unset -> 70", render(dsl["data"]["level"], {}, at(12, 0)), "70")
 cmds = {k: [x["data"]["command"] for x in v["sequence"] if x.get("action") == "androidtv.adb_command"] for k, v in DSCR.items()}
-check("wake is ADB keycode 224, sleep keycode 223, open Gallery is one am start",
-      (cmds["fresco_debug_wake"], cmds["fresco_debug_sleep"], cmds["fresco_debug_open_gallery"]),
+check("wake is ADB keycode 224, sleep keycode 223, open Gallery is one am start (helpers empty: built-in defaults)",
+      ([render(c, {}, at(12, 0)) for c in cmds["fresco_debug_wake"]], [render(c, {}, at(12, 0)) for c in cmds["fresco_debug_sleep"]],
+       [render(c, {}, at(12, 0)) for c in cmds["fresco_debug_open_gallery"]]),
       (["input keyevent 224"], ["input keyevent 223"], ["am start -n com.mk.tv.gallery/.ui.main.SplashActivity"]))
 check("HOME and BACK are single Remote key presses",
       [(x["action"], x["data"]["command"]) for k in ("fresco_debug_home", "fresco_debug_back") for x in DSCR[k]["sequence"]],
@@ -795,8 +803,9 @@ check("no automation references a debug script or helper", "fresco_debug" in yam
 check("no non-debug script references a debug script or helper",
       [k for k, v in a["script"].items() if not k.startswith("fresco_debug_") and "fresco_debug" in yaml.safe_dump(v)], [])
 check("no template sensor reads a debug helper", "fresco_debug" in yaml.safe_dump(a["template"]), False)
-check("debug scripts touch only the two debug helpers",
-      sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}),
+check("debug scripts touch only the two debug helpers (they only READ the device-setting helpers for wake, sleep and the Gallery launch)",
+      sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}
+             - {"input_text.fresco_wake_command", "input_text.fresco_sleep_command", "input_text.fresco_gallery_launch"}),
       ["input_number.fresco_debug_level", "input_text.fresco_debug_screen"])
 check("no debug script is referenced anywhere else in the package (comments aside)",
       [m for m in re.findall(r"script\.fresco_debug_\w+", re.sub(r"(?m)^\s*#.*$", "", ART_RAW))], [])
@@ -1281,7 +1290,7 @@ check("current input never reads the ADB entity (its app_id reads 'Window}' on a
 
 # The detect script
 det = a["script"]["fresco_detect_input"]
-check("detect: read-only ADB command", [x["data"]["command"] for x in det["sequence"] if x.get("action") == "androidtv.adb_command"], ["settings get global current_source"])
+check("detect: read-only ADB command (helper empty: built-in default)", [render(x["data"]["command"], {}, now) for x in det["sequence"] if x.get("action") == "androidtv.adb_command"], ["settings get global current_source"])
 check("detect: top-level ADB gate, single mode", (det["sequence"][0]["condition"], det["mode"]), ("template", "single"))
 raw_t = next(x for x in det["sequence"] if "variables" in x)["variables"]["raw"]
 ok_t = next(x for x in det["sequence"] if x.get("if"))["if"][0]["value_template"]
@@ -1333,9 +1342,9 @@ check("motion-on tv_was_off variable", (render(mact[0]["variables"]["tv_was_off"
 # read-input automation
 rti = auto("Fresco - Read TV Input")
 check("read-input automation: on reaching the TV app and every minute, only while it is there, not gated on the master switch",
-      ([t["trigger"] for t in rti["triggers"]], rti["triggers"][0]["to"], rti["triggers"][0]["attribute"], rti["triggers"][1]["minutes"],
+      ([t["trigger"] for t in rti["triggers"]], "to" in rti["triggers"][0], rti["triggers"][0]["attribute"], rti["triggers"][1]["minutes"],
        "fresco_automation_enabled" in yaml.safe_dump(rti), rti["mode"]),
-      (["state", "time_pattern"], "com.realtek.tv", "app_id", "/1", False, "single"))
+      (["state", "time_pattern"], False, "app_id", "/1", False, "single"))
 check("read-input condition",
       (render(rti["conditions"][0]["value_template"], {TV: State("on", {"app_id": "com.realtek.tv"})}, now), render(rti["conditions"][0]["value_template"], {TV: State("on", {"app_id": "com.mk.tv.gallery"})}, now),
        render(rti["conditions"][0]["value_template"], {}, now)), ("True", "False", "False"))
