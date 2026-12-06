@@ -1,4 +1,4 @@
-# adb binaries (download platform-tools from Google and extract here; see README)
+# adb binaries (download platform-tools from Google and extract here; see docs/SETUP.md)
 tools/
 
 # Output of the adb discovery scripts (device-specific)

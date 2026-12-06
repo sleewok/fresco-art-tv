@@ -1,6 +1,6 @@
 # Fresco art TV: project plan and status
 
-Last updated: 2026-12-06 (lux-driven backlight and quiet windows replace the schedule). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
+Last updated: 2026-12-06 (lux-driven backlight and quiet windows replace the schedule). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (overview), [docs/SETUP.md](docs/SETUP.md) (install), [docs/USAGE.md](docs/USAGE.md) (use), [docs/PROJECT-NOTES.md](docs/PROJECT-NOTES.md) (the long original README), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
 The onn Fresco 65" art TV in its room (model R10G, Android 14) should:
@@ -176,7 +176,7 @@ Scope: every script, automation, template sensor, helper and dashboard card in t
 
 ## Maintenance
 - Everything is hand-written: the package and `homeassistant/dashboard_fresco.yaml`. `homeassistant/dashboard_fresco.yaml` is the full `views:` config of the live dashboard at `/fresco-art`; when it changes, apply it: Edit > three dots > Raw configuration editor (paste, save), or over the websocket with `lovelace/config/save` and `url_path: fresco-art`. Keep the two the same.
-- Check before deploying: `tests/validate_ha.py` (see README for setup).
+- Check before deploying: `tests/validate_ha.py` (setup in the README's "Developer check" section).
 - Deploy:
   1. Copy `fresco_art.yaml` to `/config/packages/` on the HA host's `config` share.
   2. In Developer Tools > YAML, run Check configuration.
