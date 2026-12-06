@@ -3,7 +3,7 @@
 Last updated: 2026-12-06 (lux-driven backlight and quiet windows replace the schedule). This is the single place to see where the project stands and what comes next. Details live in [README.md](README.md) (setup and usage), [CHANGES.md](CHANGES.md) (every deviation from the original plan, and why) and [BACKLIGHT-NOTES.md](BACKLIGHT-NOTES.md) (how the backlight really works).
 
 ## Goal
-The onn Fresco 65" art TV in the family room (model R10G, Android 14) should:
+The onn Fresco 65" art TV in its room (model R10G, Android 14) should:
 1. Turn on and show art when someone comes into the room, using the Sonoff SNZB-03PR2 motion sensor.
 2. Show art from the Fresco's own Gallery app (Art Gallery slideshow).
 3. Set its backlight from the room light (lux), with quiet windows that stop motion from waking it.
@@ -17,7 +17,7 @@ Home Assistant (HA) is the only hub.
 | Area | State |
 | --- | --- |
 | HA package | **Live.** The repo version is deployed (config check valid). The master switch `input_boolean.fresco_automation_enabled` is **on**. |
-| Integrations | **Android TV Remote** (`media_player.family_room`, `remote.family_room`) and **ADB** (`media_player.android_tv_192_168_0_133`, port 5555) are set up and working. |
+| Integrations | **Android TV Remote** (`media_player.your_tv_remote_player`, `remote.your_tv_remote`) and **ADB** (`media_player.your_tv_adb_player`, port 5555) are set up and working. |
 | ADB port 5555 after a TV reboot | **Survives.** The TV re-opens 5555 at boot (`service.adb.tcp.port=5555`), and HA reconnected on its own about 90 s after the reboot. |
 | Start art from HA | **Verified.** It asks the TV which screen is in front and takes one step at a time. Art page: 1 Enter. Dashboard: 2 Enters. Home screen: launch. Another app: left alone for resume, replaced for motion-on. |
 | Backlight from HA | **Verified (2026-12-02).** Sets the TV's picture backlight with a helper program on the TV: no key presses, nothing on screen, under Gallery and the screensaver. Only acts while art is in front. The normal backlight (default 70) is put back 20 s after art ends. The value survives a TV reboot. |
@@ -29,7 +29,7 @@ Home Assistant (HA) is the only hub.
 | Off after stay-on time | **Verified live.** Motion cleared at 00:01:59, and at 00:07:00 (block 6's 5 min stay-on) the automation slept the TV with ADB SLEEP. Gallery was recorded for resume. |
 | Lux backlight and quiet windows | **Replaced the six-block schedule and sky tiers (2026-12-06).** Backlight = log-scale curve of the smoothed room lux between lux low and lux high; two quiet windows only block motion-on. Offline checks pass; deployed and live-tested for the numbers (not yet watched on a real art evening). Lux thresholds are guesses until the sensor is placed. |
 | Dashboard | **Hand-written, five tabs** (sections view, built-in cards) in the sidebar dashboard "Fresco art TV" (`/fresco-art`): Control, Light and backlight, Quiet windows, Status, Debug. Debug (added 2026-12-06) is for manual tests: a button, a short description and live state for every script, automation and basic TV action, plus a logbook; risky buttons ask first. Load defaults sits at the bottom of Status behind a confirmation. `homeassistant/dashboard_fresco.yaml` is the full definition of the live dashboard. |
-| Sensor health alerts | **Added 2026-12-06.** The Sonoff sensor feeds both the TV wake and the backlight, so a dead sensor fails silently. `sensor.fresco_health_status` (OK / Offline / Silent / Battery low / Battery critical) drives two automations that send a persistent notification and a push to the phone (`notify.mobile_app_pixel_9a`): offline = light or motion entity unavailable for 10 min; silent = nothing reported for 6 h (editable); battery below 20 % (and a stronger alert below 10 %). One alert per problem, a reminder at most every 24 h, one short "sensor is back" message. Silence them with `input_boolean.fresco_health_alerts_enabled` (Status tab); they never touch the TV and ignore the master switch. The Debug tab has a Send TEST alert button. The delivery path (push) was not exercised on purpose; the offline logic is covered by `tests/validate_ha.py`, a real outage was not simulated. |
+| Sensor health alerts | **Added 2026-12-06.** The Sonoff sensor feeds both the TV wake and the backlight, so a dead sensor fails silently. `sensor.fresco_health_status` (OK / Offline / Silent / Battery low / Battery critical) drives two automations that send a persistent notification and a push to the phone (`notify.your_phone_notify`): offline = light or motion entity unavailable for 10 min; silent = nothing reported for 6 h (editable); battery below 20 % (and a stronger alert below 10 %). One alert per problem, a reminder at most every 24 h, one short "sensor is back" message. Silence them with `input_boolean.fresco_health_alerts_enabled` (Status tab); they never touch the TV and ignore the master switch. The Debug tab has a Send TEST alert button. The delivery path (push) was not exercised on purpose; the offline logic is covered by `tests/validate_ha.py`, a real outage was not simulated. |
 | Input handling (HDMI, AV, apps) | **Added 2026-12-06.** `sensor.fresco_current_input` + five per-input switches (`input_boolean.fresco_takeover_*`) decide whether motion may take over a TV that is already on an input. Detection verified live on this TV (Remote app_id `com.realtek.tv` plus ADB `current_source`); the full path HDMI 3 to HOME to the screensaver was run once from HA (about 18 s). The Gallery method's new HOME-from-HDMI and ADB Enter steps are **not yet run live**. See CHANGES.md row 26. |
 | Audit | **Done 2026-12-06** (section "Audit" below, CHANGES.md row 27). |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
@@ -38,32 +38,32 @@ Home Assistant (HA) is the only hub.
 - `/config/packages/fresco_art.yaml`, matching this repo. (`fresco_art_blocks.yaml` was removed on 2026-12-06.)
 - `configuration.yaml` has `homeassistant: packages: !include_dir_named packages`. The original is backed up as `configuration.yaml.bak-20261201-fresco`.
 - **Integrations:**
-  - Android TV Remote: "Family Room".
-  - Android Debug Bridge: "192.168.0.133". Options: screencap off; turn_on = `input keyevent 224`; turn_off = `input keyevent 223`.
+  - Android TV Remote: "<TV name>".
+  - Android Debug Bridge: "<TV_IP>". Options: screencap off; turn_on = `input keyevent 224`; turn_off = `input keyevent 223`.
 - Dashboard "Fresco art TV" at `/fresco-art`.
 
 ## Entity map
 
 | Role | Entity |
 | --- | --- |
-| Motion | `binary_sensor.sonoff_snzb_03pr2` (ZHA) |
-| Light (lux) | `sensor.sonoff_snzb_03pr2_illuminance`, smoothed into `sensor.fresco_lux_smoothed`, then `sensor.fresco_backlight_level` |
+| Motion | `binary_sensor.your_motion_sensor` (ZHA) |
+| Light (lux) | `sensor.your_lux_sensor`, smoothed into `sensor.fresco_lux_smoothed`, then `sensor.fresco_backlight_level` |
 | Quiet windows | `input_boolean.fresco_quiet{1,2}_enabled`, `input_datetime.fresco_quiet{1,2}_start` / `_end`, giving `binary_sensor.fresco_auto_on_allowed_now` |
 | Stay on | `input_number.fresco_stay_on` |
 | TV input | `sensor.fresco_current_input` (state: Off / Home / Art / HDMI 1-3 / AV / Live TV / Unknown input / App; attribute `takeover`), switches `input_boolean.fresco_takeover_hdmi1` / `_hdmi2` / `_hdmi3` / `_other_input` / `_apps`, internal `input_text.fresco_input_source`, `script.fresco_detect_input`, `automation.fresco_read_tv_input` |
 | Sensor health | `sensor.fresco_health_status`, `binary_sensor.fresco_health_ok`; thresholds `input_number.fresco_health_battery_low` / `_battery_critical` / `_silent_hours`; switch `input_boolean.fresco_health_alerts_enabled`; internal sent times `input_number.fresco_health_*_sent`; scripts `fresco_health_notify`, `fresco_debug_health_test`; automations `fresco_health_alert`, `fresco_health_recover` |
 | Curve settings | `input_number.fresco_lux_low`, `fresco_lux_high`, `fresco_backlight_min`, `fresco_backlight_max`, `fresco_normal_backlight` |
-| TV on/off and foreground app | `media_player.family_room` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
-| Key presses | `remote.family_room` |
-| Shell commands, wake/sleep, backlight | `media_player.android_tv_192_168_0_133` (ADB). Its own `off` state is unreliable: it reads "off" on the home screen. It is only used as a fallback signal. |
-| Not used | `media_player.googletv6032` (Cast). It reads "off" while the TV plays an app. |
+| TV on/off and foreground app | `media_player.your_tv_remote_player` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
+| Key presses | `remote.your_tv_remote` |
+| Shell commands, wake/sleep, backlight | `media_player.your_tv_adb_player` (ADB). Its own `off` state is unreliable: it reads "off" on the home screen. It is only used as a fallback signal. |
+| Not used | `media_player.your_tv_cast_player` (Cast). It reads "off" while the TV plays an app. |
 
 ## Phases
 
 ### Phase 0: deploy the reviewed package. **Done.**
 
 ### Phase 1: TV integrations. **Done**, except:
-- [x] **Reserved 192.168.0.133 for the TV in the router** (Cudy), done by the user 2026-12-02. Without it, a DHCP change would break ADB and the Remote integration.
+- [x] **Reserved <TV_IP> for the TV in the router** (your router), done by the user 2026-12-02. Without it, a DHCP change would break ADB and the Remote integration.
 
 ### Phase 2: live tests. **Done**, with these findings and fixes (CHANGES.md row 16):
 - **`app_id` values:** `com.mk.tv.gallery` (Gallery), `com.google.android.apps.tv.launcherx` (home screen), the app's own package for others (for example `com.disney.disneyplus`).
@@ -158,7 +158,7 @@ Scope: every script, automation, template sensor, helper and dashboard card in t
 - **Off timer on an HDMI / AV input.** Only art or the home screen is eligible, so the timer never turns off a TV sitting on an input. Kept: switching a TV off under someone's film is worse than leaving a blank input on.
 - **Resume on an HDMI / AV input.** A power-on that lands on an input is not resumed ("never over something someone chose"). Kept; it now logs.
 - **Health automations.** The status template guards missing and unavailable entities; the sweeps are cheap. No change.
-- **Not the package's doing, in the HA system log:** ADB timeouts ("Reading from 192.168.0.133:5555 timed out (9.0 seconds)", hundreds, mostly when the TV sleeps, from the ADB integration's own polling), and "Configuring the template integration under the sensor platform key is not supported" on every template reload (a `platform: template` entry elsewhere in the HA configuration).
+- **Not the package's doing, in the HA system log:** ADB timeouts ("Reading from <TV_IP>:5555 timed out (9.0 seconds)", hundreds, mostly when the TV sleeps, from the ADB integration's own polling), and "Configuring the template integration under the sensor platform key is not supported" on every template reload (a `platform: template` entry elsewhere in the HA configuration).
 
 ## Input detection notes (2026-12-06, this TV)
 - Inputs (`dumpsys tv_input`): HDMI 1-3 (hardware ids ...488 / ...744 / ...000), AV, antenna (ATSC). Nothing is plugged into HDMI 1-3 or AV right now.

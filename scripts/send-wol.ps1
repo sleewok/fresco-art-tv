@@ -1,4 +1,6 @@
-param([string]$Mac = '7c:01:3e:a8:a5:3e', [string]$Bcast = '192.168.0.255', [int]$Port = 9, [string]$Unicast = '')
+# Sends one Wake-on-LAN magic packet. -Mac is the TV's MAC. Give -Bcast (your subnet's broadcast address) or -Unicast (the TV's IP). Nothing is assumed.
+param([Parameter(Mandatory)][string]$Mac, [string]$Bcast = '', [int]$Port = 9, [string]$Unicast = '')
+if (-not $Bcast -and -not $Unicast) { throw 'Give -Bcast or -Unicast.' }
 $m = $Mac -split ':' | ForEach-Object { [Convert]::ToByte($_, 16) }
 $pkt = [byte[]](,0xFF * 6) + [byte[]]($m * 16)
 $u = New-Object System.Net.Sockets.UdpClient

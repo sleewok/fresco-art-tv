@@ -1,22 +1,56 @@
 # Fresco art-TV automation: Home Assistant package (everything in one file, hand-written)
 #
+# =============================================================================
+# CONFIG: the only places you edit to make this yours (details: docs/CONFIG-POINTS.md)
+# =============================================================================
+# A. SEVEN ENTITY IDS. Home Assistant cannot take an entity id from a setting inside a trigger,
+#    so this file and dashboard_fresco.yaml carry seven placeholder ids. Replace each one, in
+#    BOTH files, with your own (find and replace, every occurrence), or let
+#    scripts/Apply-FrescoConfig.ps1 do it from a small JSON file. No placeholder is the start of
+#    another, so a plain find and replace is safe. No other entity from outside this file is
+#    named anywhere below.
+#
+#      binary_sensor.your_motion_sensor      your motion (or occupancy) sensor: on = motion
+#      sensor.your_lux_sensor                 your light sensor, in lux. Optional: with none,
+#                                             the backlight stays at the normal level
+#      sensor.your_battery_sensor             the same device's battery %. Optional: with none,
+#                                             the battery alerts never fire
+#      media_player.your_tv_remote_player     the Android TV Remote integration's media player
+#                                             for the TV (state on/off, attribute app_id)
+#      remote.your_tv_remote                  that integration's remote entity (debug keys only)
+#      media_player.your_tv_adb_player        the Android Debug Bridge integration's media
+#                                             player for the SAME TV (runs the shell commands)
+#      notify.your_phone_notify               your phone's notify action (the HA Companion
+#                                             app creates one per phone). Optional: if it does
+#                                             not exist, only the push fails
+#
+# B. DEVICE SETTINGS are helpers, not code (dashboard, Status tab, "Device settings"):
+#    home-screen app ids, art app ids, Gallery package and launch component, the TV-input app
+#    id and its read command, the wake and sleep commands. An empty one falls back to the value
+#    this package was built with (the onn Fresco's), so nothing needs setting on that TV.
+#    script.fresco_load_device_defaults writes them out so you can see and edit them.
+#
+# C. BACKLIGHT CONTROL is on by default (as built). It needs a Realtek TV (the helper calls
+#    vendor.rtk.tv). On any other TV switch input_boolean.fresco_backlight_control_disabled ON:
+#    the backlight is then never touched (set, apply, restore, manual and read all stop at a
+#    gate) and everything else works unchanged. The art app is chosen in "Fresco art app".
+#
+# Requires Home Assistant 2024.10 or newer (triggers: / actions: syntax, last_reported).
+# =============================================================================
+#
 # Install:
 #   1. Enable packages in configuration.yaml if not already:
 #        homeassistant:
 #          packages: !include_dir_named packages
-#   2. Copy this file into <config>/packages/
-#   3. Entity IDs used from outside this file, all real as of 2026-12-06:
-#        binary_sensor.sonoff_snzb_03pr2          Sonoff SNZB-03PR2 motion (ZHA), Family Room
-#        sensor.sonoff_snzb_03pr2_illuminance     the same sensor's light level (lux)
-#        media_player.family_room                 Android TV Remote media player (on/off + app_id)
-#        remote.family_room                       Android TV Remote remote entity (key presses)
-#        media_player.android_tv_192_168_0_133    Android Debug Bridge (shell commands; port 5555)
-#      The Cast entity (media_player.googletv6032) is deliberately NOT used: it reads
-#      "off" while the TV is on and playing an app. There is no weather input.
+#   2. Do part A, copy this file into <config>/packages/
+#   3. The Cast entity is deliberately NOT used: on the TV this was built on it reads "off"
+#      while the TV is on and playing an app. There is no weather input.
 #   4. Developer Tools > YAML > Check Configuration, then restart (new helpers need it).
 #   5. Run script.fresco_load_defaults once (it does NOT switch the automation on), then
 #      edit everything from the dashboard cards in ../dashboard_fresco.yaml.
 #      Edited values persist across restarts (the helpers deliberately have no `initial:`).
+#      Adding the device helpers to an existing install: do nothing (empty means the default)
+#      or run script.fresco_load_device_defaults, which leaves every other setting alone.
 #
 # How it decides:
 #   - Backlight follows the room light: sensor.fresco_lux_smoothed (a running average of
@@ -27,11 +61,11 @@
 #     They never turn it off and never set a level.
 #   - The TV turns off after "stay on" minutes without motion.
 #
-#   - Sensor health (fresco_health_*): the Sonoff sensor now provides both the motion that
+#   - Sensor health (fresco_health_*): the motion/light sensor provides both the motion that
 #     wakes the TV and the lux that sets the backlight, so a dead sensor fails silently.
 #     sensor.fresco_health_status says OK / Offline / Silent / Battery low / Battery
 #     critical. Two automations send ONE alert per problem (persistent notification plus a
-#     push to the phone through notify.mobile_app_pixel_9a), remind at most every 24 h,
+#     push to the phone through notify.your_phone_notify), remind at most every 24 h,
 #     and send one "sensor is back" message when it clears. They watch only; they never
 #     touch the TV, so they run even with the master switch off. Silence them with
 #     input_boolean.fresco_health_alerts_enabled.
@@ -68,6 +102,12 @@ input_boolean:
     # back to the normal level yet (see fresco_restore_backlight).
     name: Fresco backlight is at an art level
     icon: mdi:brightness-6
+  fresco_backlight_control_disabled:
+    # ON = never change the TV's picture backlight (for a TV without the Realtek helper). It is
+    # a "disabled" switch, not an "enabled" one, so a fresh helper (off) means backlight control
+    # stays on, as it always was. No `initial:`.
+    name: Fresco backlight control DISABLED (non-Realtek TV)
+    icon: mdi:brightness-auto
   fresco_quiet1_enabled:
     name: Fresco quiet window 1 enabled
     icon: mdi:sleep
@@ -133,6 +173,7 @@ input_select:
     options:
       - Gallery app    # onn Gallery -> Art Gallery -> Play (verified)
       - Screensaver    # Google TV ambient mode, started with BACK from the home screen (verified 2026-12-02)
+      - Custom app     # any art app: opened with input_text.fresco_custom_launch_command (ADB), art = app_id in the art list
 
 input_number:
   fresco_normal_backlight:
@@ -277,6 +318,51 @@ input_text:
     # no `initial:`, so your edits survive restarts). Which app_id the Android TV Remote
     # entity really reports while art plays is UNVERIFIED: check it in Phase 2.
     max: 255
+  fresco_home_app_ids:
+    name: Fresco home screen app IDs (comma separated)
+    # Device setting. app_id values of the TV's home screen (launcher). Empty = the Google TV / Android TV launchers.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_gallery_package:
+    name: Fresco Gallery app package
+    # Device setting. Package of the Gallery art app ("Gallery app" method, onn Fresco). Empty = com.mk.tv.gallery.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_gallery_launch:
+    name: Fresco Gallery launch component
+    # Device setting. package/activity started to open the Gallery app. Empty = com.mk.tv.gallery/.ui.main.SplashActivity.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_screensaver_package:
+    name: Fresco screensaver package
+    # Device setting. app_id the TV reports while its screensaver runs (used to remember art at shutdown). Empty = com.google.android.apps.tv.dreamx.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_input_app_id:
+    name: Fresco TV-input app ID
+    # Device setting. app_id reported while an HDMI / AV input is in front. Empty = com.realtek.tv.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_input_source_command:
+    name: Fresco TV-input read command (ADB)
+    # Device setting. Shell command that prints the current input (HDMI1 ...). Empty = settings get global current_source.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_wake_command:
+    name: Fresco wake command (ADB)
+    # Device setting. Shell command that wakes the TV. Empty = input keyevent 224.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_sleep_command:
+    name: Fresco sleep command (ADB)
+    # Device setting. Shell command that puts the TV to sleep. Empty = input keyevent 223.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
+  fresco_custom_launch_command:
+    name: Fresco custom art launch command (ADB)
+    # Device setting. Used only by the "Custom app" art method: the shell command that opens your art app, for example monkey -p your.package -c android.intent.category.LAUNCHER 1. No default.
+    # No `initial:` (edits survive restarts); an empty value falls back to the default named here.
+    max: 255
 
 template:
   - binary_sensor:
@@ -305,7 +391,7 @@ template:
       - name: Fresco showing art
         unique_id: fresco_showing_art
         state: >
-          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) %}
+          {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) %}
           {% set ids = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
           {{ app != '' and app in ids }}
       # The off automation may turn the TV off: art, or sitting on the home screen
@@ -313,9 +399,9 @@ template:
       - name: Fresco off eligible
         unique_id: fresco_off_eligible
         state: >
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
           {{ is_state('binary_sensor.fresco_showing_art', 'on')
-             or state_attr('media_player.family_room', 'app_id') in home }}
+             or state_attr('media_player.your_tv_remote_player', 'app_id') in home }}
 
   # -------------------------------------------------------------------------
   # What the TV is on, in one normalised word. Verified live 2026-12-06 on this TV:
@@ -335,13 +421,13 @@ template:
         unique_id: fresco_current_input
         icon: mdi:television-guide
         state: >-
-          {% set tv = states('media_player.family_room') %}
-          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+          {% set tv = states('media_player.your_tv_remote_player') %}
+          {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
           {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
           {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
           {% if tv in ['off', 'unavailable', 'unknown'] %}Off
-          {% elif app == 'com.realtek.tv' %}{% if src | regex_match('^HDMI[1-3]$') %}HDMI {{ src[-1] }}{% elif src in ['', 'NULL', 'UNKNOWN', 'UNAVAILABLE'] %}Unknown input{% else %}AV / Live TV{% endif %}
+          {% elif app == tvapp %}{% if src | regex_match('^HDMI[1-3]$') %}HDMI {{ src[-1] }}{% elif src in ['', 'NULL', 'UNKNOWN', 'UNAVAILABLE'] %}Unknown input{% else %}AV / Live TV{% endif %}
           {% elif app in home %}Home
           {% elif app in art %}Art
           {% elif app == '' %}Not known
@@ -349,16 +435,16 @@ template:
           {% endif %}
         attributes:
           takeover: >-
-            {% set tv = states('media_player.family_room') %}
-            {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+            {% set tv = states('media_player.your_tv_remote_player') %}
+            {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
             {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
             {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-            {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+            {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
             {% if tv in ['off', 'unavailable', 'unknown'] or app in home or app in art or app == '' %}not needed
-            {% elif app == 'com.realtek.tv' %}{{ 'yes' if is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') else 'no' }}
+            {% elif app == tvapp %}{{ 'yes' if is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') else 'no' }}
             {% else %}{{ 'yes' if is_state('input_boolean.fresco_takeover_apps', 'on') else 'no' }}
             {% endif %}
-          app_id: "{{ state_attr('media_player.family_room', 'app_id') | default('', true) }}"
+          app_id: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) }}"
           source: "{{ states('input_text.fresco_input_source') }}"
 
   # -------------------------------------------------------------------------
@@ -369,7 +455,7 @@ template:
   # -------------------------------------------------------------------------
   - trigger:
       - trigger: state
-        entity_id: sensor.sonoff_snzb_03pr2_illuminance
+        entity_id: sensor.your_lux_sensor
       - trigger: time_pattern
         minutes: "/1"
     sensor:
@@ -379,7 +465,7 @@ template:
         device_class: illuminance
         state_class: measurement
         state: >
-          {% set lux = states('sensor.sonoff_snzb_03pr2_illuminance') %}
+          {% set lux = states('sensor.your_lux_sensor') %}
           {% set prev = this.state %}
           {% if not (lux | is_number) %}unavailable
           {% elif prev | is_number %}{{ ((prev | float * 0.7 + lux | float * 0.3) | round(1)) }}
@@ -416,7 +502,7 @@ template:
           {% endif %}
 
   # -------------------------------------------------------------------------
-  # Sensor health: one word for the Sonoff SNZB-03PR2, most serious first.
+  # Sensor health: one word for the motion/light sensor, most serious first.
   #   Offline          the light or the motion entity is unavailable (shown at once; the
   #                    alert waits 10 minutes)
   #   Silent           still available, but none of its three entities (motion, light,
@@ -434,14 +520,14 @@ template:
         unique_id: fresco_health_status
         icon: mdi:heart-pulse
         state: >
-          {% if is_state('sensor.sonoff_snzb_03pr2_illuminance', 'unavailable')
-                or is_state('binary_sensor.sonoff_snzb_03pr2', 'unavailable') %}Offline
+          {% if is_state('sensor.your_lux_sensor', 'unavailable')
+                or is_state('binary_sensor.your_motion_sensor', 'unavailable') %}Offline
           {% else %}
-            {% set ts = [states.sensor.sonoff_snzb_03pr2_illuminance, states.binary_sensor.sonoff_snzb_03pr2,
-                         states.sensor.sonoff_snzb_03pr2_battery] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
+            {% set ts = [states.sensor.your_lux_sensor, states.binary_sensor.your_motion_sensor,
+                         states.sensor.your_battery_sensor] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
             {% set age = ((now() - (ts | max)).total_seconds() / 3600) if ts else 0 %}
             {% set limit = [states('input_number.fresco_health_silent_hours') | float(6), 1] | max %}
-            {% set batt = states('sensor.sonoff_snzb_03pr2_battery') %}
+            {% set batt = states('sensor.your_battery_sensor') %}
             {% set low = states('input_number.fresco_health_battery_low') | float(20) %}
             {% set crit = states('input_number.fresco_health_battery_critical') | float(10) %}
             {% if age > limit %}Silent
@@ -452,11 +538,11 @@ template:
           {% endif %}
         attributes:
           hours_since_report: >
-            {% set ts = [states.sensor.sonoff_snzb_03pr2_illuminance, states.binary_sensor.sonoff_snzb_03pr2,
-                         states.sensor.sonoff_snzb_03pr2_battery] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
+            {% set ts = [states.sensor.your_lux_sensor, states.binary_sensor.your_motion_sensor,
+                         states.sensor.your_battery_sensor] | reject('none') | map(attribute='last_reported') | reject('none') | list %}
             {{ (((now() - (ts | max)).total_seconds() / 3600) | round(1)) if ts else 0 }}
           battery: >
-            {% set b = states('sensor.sonoff_snzb_03pr2_battery') %}
+            {% set b = states('sensor.your_battery_sensor') %}
             {{ ((b | float | round(0) | int) ~ ' %') if b | is_number else 'n/a' }}
 
   - binary_sensor:
@@ -507,24 +593,27 @@ script:
         selector:
           boolean:
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
+      - condition: template
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       # Asked of the TV itself, not taken from app_id. The condition is at the top level
       # on purpose: inside an `if` block a failed condition would only end that block.
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
       - condition: template
         value_template: >-
-          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
           {{ not (require_art | default(false) | bool) or 'ImagePlayActivity' in r or 'DreamActivity' in r }}
       # Runs in about 2.5 s (mostly JVM start-up), inside the ADB integration's 10 s limit.
       # If the helper file is missing (TV reset) it is recreated first from the text below.
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: >-
             {% set lvl = [[level | default(70) | int(70), 0] | max, 100] | min %}
@@ -538,7 +627,7 @@ script:
       # which is harmless, because restore would simply set the normal level.
       - variables:
           pq_reply: >-
-            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
             {{ (r.strip().splitlines() | last | default('', true)) | trim }}
       - if:
           - condition: template
@@ -584,6 +673,9 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       - condition: state
         entity_id: input_boolean.fresco_backlight_overridden
         state: "on"
@@ -595,15 +687,15 @@ script:
           {{ state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
              and state_attr('automation.fresco_resume_gallery_on_power_on', 'current') | int(0) == 0 }}
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] and states('media_player.family_room') == 'on' }}"
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] and states('media_player.your_tv_remote_player') == 'on' }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
       - condition: template
         value_template: >-
-          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
           {{ 'ImagePlayActivity' not in r and 'DreamActivity' not in r }}
       - action: script.fresco_set_picture_backlight
         data:
@@ -619,18 +711,21 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
+      # Backlight control switched off (a TV without the Realtek helper): never touch the TV.
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
+      - condition: template
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: >-
             CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
       # Last line of the reply must be a plain 0-100 number, otherwise nothing is changed.
       - variables:
           tv_level: >-
-            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
             {{ (r.strip().splitlines() | last | default('', true)) | trim }}
       - condition: template
         value_template: "{{ tv_level | regex_match('^[0-9]{1,3}$') and tv_level | int(-1) <= 100 }}"
@@ -650,18 +745,18 @@ script:
     max_exceeded: silent
     sequence:
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
-          command: settings get global current_source
+          command: "{{ states('input_text.fresco_input_source_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'settings get global current_source' }}"
         continue_on_error: true
       # A short plain word (no spaces: HDMI1, AV, null), otherwise the helper keeps its last value (an error text or an
       # empty reply must never overwrite it).
       - variables:
           raw: >-
-            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
             {{ (r.strip().splitlines() | last | default('', true)) | trim }}
       - if:
           - condition: template
@@ -694,7 +789,7 @@ script:
       # A top-level gate (an `if` that stops the whole run), not a condition inside `choose`.
       - if:
           - condition: template
-            value_template: "{{ states('media_player.android_tv_192_168_0_133') in ['unavailable', 'unknown'] }}"
+            value_template: "{{ states('media_player.your_tv_adb_player') in ['unavailable', 'unknown'] }}"
         then:
           - action: logbook.log
             data:
@@ -713,7 +808,7 @@ script:
             sequence:
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.android_tv_192_168_0_133
+                  entity_id: media_player.your_tv_adb_player
                 data:
                   command: dumpsys activity activities | grep -m1 topResumedActivity
               # Go to the home screen first (HOME, key 3; one round trip: press, wait,
@@ -722,27 +817,30 @@ script:
               - if:
                   - condition: template
                     value_template: >-
-                      {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
-                      {{ 'com.mk.tv.gallery' in r
-                         or (takeover | default(false) | bool and 'launcherx' not in r and 'tvlauncher' not in r and 'DreamActivity' not in r) }}
+                      {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                      {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                      {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                      {{ gp in r
+                         or (takeover | default(false) | bool and not (home | select('in', r) | list | length > 0) and 'DreamActivity' not in r) }}
                 then:
                   - action: androidtv.adb_command
                     target:
-                      entity_id: media_player.android_tv_192_168_0_133
+                      entity_id: media_player.your_tv_adb_player
                     data:
                       command: input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity
               - if:
                   - condition: template
                     value_template: >-
-                      {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
-                      {{ not ('launcherx' in r or 'tvlauncher' in r) }}
+                      {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                      {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                      {{ not (home | select('in', r) | list | length > 0) }}
                 then:
                   - action: logbook.log
                     data:
                       name: Fresco
                       entity_id: script.fresco_start_art
                       message: >-
-                        Start art (screensaver): the home screen is not in front, so BACK was not sent. In front: {{ (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string).strip()[:110] }}
+                        Start art (screensaver): the home screen is not in front, so BACK was not sent. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
                   - stop: not on the home screen
               # One BACK at a time, checking the TV after each. With the home screen
               # already at the top, the first BACK starts the screensaver and a second
@@ -753,18 +851,18 @@ script:
                   sequence:
                     - action: androidtv.adb_command
                       target:
-                        entity_id: media_player.android_tv_192_168_0_133
+                        entity_id: media_player.your_tv_adb_player
                       data:
                         # One round trip: press BACK, give the TV a moment, say what is in front.
                         command: input keyevent 4; sleep 1.5; dumpsys activity activities | grep -m1 topResumedActivity
                   until: >-
-                    {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                    {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
                     {{ 'DreamActivity' in r or repeat.index >= 3 }}
               # Only dim if the screensaver really is in front (three BACKs may not get there).
               - if:
                   - condition: template
                     value_template: >-
-                      {{ 'DreamActivity' not in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+                      {{ 'DreamActivity' not in (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string) }}
                 then:
                   - action: logbook.log
                     data:
@@ -801,17 +899,19 @@ script:
                   sequence:
                     - action: androidtv.adb_command
                       target:
-                        entity_id: media_player.android_tv_192_168_0_133
+                        entity_id: media_player.your_tv_adb_player
                       data:
                         command: dumpsys activity activities | grep -m1 topResumedActivity
                     - variables:
                         screen: >-
-                          {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
                           {% if 'ImagePlayActivity' in r %}slideshow
-                          {% elif 'ArtistGalleryActivity' in r or 'com.mk.tv.gallery/.ui.main.MainActivity' in r %}gallery_page
-                          {% elif 'com.mk.tv.gallery/' in r %}gallery_loading
-                          {% elif 'launcherx' in r or 'tvlauncher' in r %}home
-                          {% elif 'com.realtek.tv/' in r %}tv_input
+                          {% elif 'ArtistGalleryActivity' in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
+                          {% elif (gp ~ '/') in r %}gallery_loading
+                          {% elif home | select('in', r) | list | length > 0 %}home
+                          {% elif (tvapp ~ '/') in r %}tv_input
                           {% else %}other
                           {% endif %}
                     - choose:
@@ -821,7 +921,7 @@ script:
                             # the same DPAD_CENTER key.
                             - action: androidtv.adb_command
                               target:
-                                entity_id: media_player.android_tv_192_168_0_133
+                                entity_id: media_player.your_tv_adb_player
                               data:
                                 command: input keyevent 23
                             - delay:
@@ -834,7 +934,7 @@ script:
                           sequence:
                             - action: androidtv.adb_command
                               target:
-                                entity_id: media_player.android_tv_192_168_0_133
+                                entity_id: media_player.your_tv_adb_player
                               data:
                                 command: input keyevent 3
                             - delay:
@@ -843,29 +943,31 @@ script:
                           sequence:
                             - action: androidtv.adb_command
                               target:
-                                entity_id: media_player.android_tv_192_168_0_133
+                                entity_id: media_player.your_tv_adb_player
                               data:
-                                command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+                                command: "am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }}"
                             - delay:
                                 seconds: 8
                   # Re-reads the last answer from the TV (the variables above are local
                   # to each round). Stops on the slideshow, on another app or input when not
                   # taking over, or after 7 rounds (a full launch from an HDMI input needs 5).
                   until: >-
-                    {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                    {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                    {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
+                    {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
                     {{ 'ImagePlayActivity' in r or repeat.index >= 7
-                       or ('com.mk.tv.gallery/' not in r and 'launcherx' not in r and 'tvlauncher' not in r
+                       or ((gp ~ '/') not in r and not (home | select('in', r) | list | length > 0)
                            and not (takeover | default(false) | bool)) }}
               - if:
                   - condition: template
-                    value_template: "{{ 'ImagePlayActivity' not in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}"
+                    value_template: "{{ 'ImagePlayActivity' not in (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string) }}"
                 then:
                   - action: logbook.log
                     data:
                       name: Fresco
                       entity_id: script.fresco_start_art
                       message: >-
-                        Start art (Gallery{{ ', resume style' if not (takeover | default(false) | bool) else ', takeover' }}): no slideshow, stopped. In front: {{ (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string).strip()[:110] }}
+                        Start art (Gallery{{ ', resume style' if not (takeover | default(false) | bool) else ', takeover' }}): no slideshow, stopped. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
                   - stop: no slideshow
               # Gallery has just applied its own stored slider value; the lux-driven level
               # replaces it (the last writer wins, and Gallery doesn't write again). The
@@ -875,6 +977,141 @@ script:
                   level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
                   require_art: false
                   mark: true
+          - conditions:
+              - condition: state
+                entity_id: input_select.fresco_art_method
+                state: Custom app
+            # Any art app. The launch command is yours (input_text.fresco_custom_launch_command,
+            # run over ADB, e.g. monkey -p your.package -c android.intent.category.LAUNCHER 1);
+            # art counts as showing when the Remote entity reports an app_id in the art list
+            # (input_text.fresco_art_app_ids), the same rule the off timer uses. No key presses
+            # beyond HOME. Untested on a real TV: written for TVs other than the one this was
+            # built on.
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ (states('input_text.fresco_custom_launch_command') | regex_replace('^(unknown|unavailable)$', '') | trim) == '' }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: "Start art (custom app): no launch command is set (input_text.fresco_custom_launch_command), so nothing was started"
+                  - stop: no custom launch command
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.your_tv_adb_player
+                data:
+                  command: dumpsys activity activities | grep -m1 topResumedActivity
+              # Not showing art yet: resume style only acts from the home screen, takeover goes
+              # HOME first from anything else. Then launch and wait for the art app.
+              - if:
+                  - condition: state
+                    entity_id: binary_sensor.fresco_showing_art
+                    state: "off"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                          {{ not (takeover | default(false) | bool) and not (home | select('in', r) | list | length > 0) }}
+                    then:
+                      - action: logbook.log
+                        data:
+                          name: Fresco
+                          entity_id: script.fresco_start_art
+                          message: >-
+                            Start art (custom app, resume style): the home screen is not in front, so nothing was started. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
+                      - stop: not on the home screen
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+                          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
+                          {{ takeover | default(false) | bool and not (home | select('in', r) | list | length > 0) }}
+                    then:
+                      - action: androidtv.adb_command
+                        target:
+                          entity_id: media_player.your_tv_adb_player
+                        data:
+                          command: input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: media_player.your_tv_adb_player
+                    data:
+                      command: "{{ states('input_text.fresco_custom_launch_command') | trim }}"
+                    continue_on_error: true
+                  - wait_template: "{{ is_state('binary_sensor.fresco_showing_art', 'on') }}"
+                    timeout: "00:00:20"
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ not wait.completed }}"
+                    then:
+                      - action: logbook.log
+                        data:
+                          name: Fresco
+                          entity_id: script.fresco_start_art
+                          message: >-
+                            Start art (custom app): the launch command ran but the Remote entity did not report an art app id within 20 s (app_id {{ state_attr('media_player.your_tv_remote_player', 'app_id') }}; art ids {{ states('input_text.fresco_art_app_ids') }}), stopped
+                      - stop: no art app in front
+              - action: script.fresco_set_picture_backlight
+                data:
+                  level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
+                  require_art: false
+                  mark: true
+
+  # ---------------------------------------------------------------------------
+  # Writes the device settings (input_text.fresco_home_app_ids ... fresco_sleep_command) with
+  # the values this package was built with (the onn Fresco's). Touches nothing else, so it is
+  # safe on a running install. Empty settings already behave as these defaults.
+  # ---------------------------------------------------------------------------
+  fresco_load_device_defaults:
+    alias: Fresco - load device defaults
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_home_app_ids
+        data:
+          value: "com.google.android.apps.tv.launcherx,com.google.android.tvlauncher"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_gallery_package
+        data:
+          value: "com.mk.tv.gallery"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_gallery_launch
+        data:
+          value: "com.mk.tv.gallery/.ui.main.SplashActivity"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_screensaver_package
+        data:
+          value: "com.google.android.apps.tv.dreamx"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_input_app_id
+        data:
+          value: "com.realtek.tv"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_input_source_command
+        data:
+          value: "settings get global current_source"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_wake_command
+        data:
+          value: "input keyevent 224"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_sleep_command
+        data:
+          value: "input keyevent 223"
 
   # ---------------------------------------------------------------------------
   # Fills every setting with its starting value. Run once after installing; running it
@@ -985,6 +1222,8 @@ script:
           entity_id: input_number.fresco_health_silent_hours
         data:
           value: 6
+      # Device settings (home screen app ids, Gallery package, wake / sleep commands ...).
+      - action: script.fresco_load_device_defaults
       # No alert is open.
       - action: input_number.set_value
         target:
@@ -1055,7 +1294,7 @@ script:
           notification_id: "{{ notification_id }}"
           title: "{{ title }}"
           message: "{{ message }}"
-      - action: notify.mobile_app_pixel_9a
+      - action: notify.your_phone_notify
         continue_on_error: true
         data:
           title: "{{ title }}"
@@ -1083,7 +1322,7 @@ script:
       # Not a bare condition: the helper should say why there is no answer.
       - if:
           - condition: template
-            value_template: "{{ states('media_player.android_tv_192_168_0_133') in ['unavailable', 'unknown'] }}"
+            value_template: "{{ states('media_player.your_tv_adb_player') in ['unavailable', 'unknown'] }}"
         then:
           - action: input_text.set_value
             target:
@@ -1093,7 +1332,7 @@ script:
           - stop: ADB is unavailable
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
         continue_on_error: true
@@ -1104,7 +1343,7 @@ script:
           entity_id: input_text.fresco_debug_screen
         data:
           value: >-
-            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
             {% set r = r.splitlines() | map('trim') | join(' ') | trim %}
             {{ (now().strftime('%H:%M:%S') ~ ' ' ~ (r if r != '' else '(no answer from the TV)'))[:255] }}
 
@@ -1129,12 +1368,12 @@ script:
     max_exceeded: silent
     sequence:
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
-          command: input keyevent 224
+          command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
 
   # Sleep: ADB SLEEP (keycode 223), the same key the off automation sends.
   fresco_debug_sleep:
@@ -1143,12 +1382,12 @@ script:
     max_exceeded: silent
     sequence:
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
-          command: input keyevent 223
+          command: "{{ states('input_text.fresco_sleep_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 223' }}"
 
   fresco_debug_home:
     alias: Fresco debug - HOME key
@@ -1157,7 +1396,7 @@ script:
     sequence:
       - action: remote.send_command
         target:
-          entity_id: remote.family_room
+          entity_id: remote.your_tv_remote
         data:
           command: HOME
 
@@ -1168,7 +1407,7 @@ script:
     sequence:
       - action: remote.send_command
         target:
-          entity_id: remote.family_room
+          entity_id: remote.your_tv_remote
         data:
           command: BACK
 
@@ -1179,12 +1418,12 @@ script:
     max_exceeded: silent
     sequence:
       - condition: template
-        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+        value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
-          command: am start -n com.mk.tv.gallery/.ui.main.SplashActivity
+          command: "am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }}"
 
   # Sends ONE clearly labelled test alert through the real delivery path (persistent
   # notification id fresco_health_test, and a push to the phone). Records no "sent" time,
@@ -1220,9 +1459,9 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: binary_sensor.sonoff_snzb_03pr2
+        entity_id: binary_sensor.your_motion_sensor
         to: "on"
-        # A sensor coming back after an HA restart or a Zigbee drop is not motion.
+        # A sensor coming back after an HA restart or a connection drop is not motion.
         not_from:
           - unavailable
           - unknown
@@ -1240,21 +1479,21 @@ automation:
       # actions. com.realtek.tv is the TV app (HDMI, AV, Live TV).
       - condition: template
         value_template: >
-          {% set tv = states('media_player.family_room') %}
-          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+          {% set tv = states('media_player.your_tv_remote_player') %}
+          {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
           {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
           {% set off = tv == 'off' or (tv in ['unavailable', 'unknown']
-             and states('media_player.android_tv_192_168_0_133') in ['off', 'standby', 'unavailable']) %}
-          {% set on_input = tv == 'on' and app == 'com.realtek.tv'
+             and states('media_player.your_tv_adb_player') in ['off', 'standby', 'unavailable']) %}
+          {% set on_input = tv == 'on' and app == tvapp
              and (is_state('input_boolean.fresco_takeover_hdmi1', 'on') or is_state('input_boolean.fresco_takeover_hdmi2', 'on')
                   or is_state('input_boolean.fresco_takeover_hdmi3', 'on') or is_state('input_boolean.fresco_takeover_other_input', 'on')) %}
-          {% set on_app = tv == 'on' and app not in ['', 'com.realtek.tv'] and app not in home and app not in art
+          {% set on_app = tv == 'on' and app not in ['', tvapp] and app not in home and app not in art
              and is_state('input_boolean.fresco_takeover_apps', 'on') %}
           {{ off or on_input or on_app }}
     actions:
       - variables:
-          tv_was_off: "{{ states('media_player.family_room') != 'on' }}"
+          tv_was_off: "{{ states('media_player.your_tv_remote_player') != 'on' }}"
       - if:
           - condition: template
             value_template: "{{ tv_was_off }}"
@@ -1264,18 +1503,18 @@ automation:
           # launch the Cast receiver screen.)
           - action: media_player.turn_on
             target:
-              entity_id: media_player.family_room
+              entity_id: media_player.your_tv_remote_player
             continue_on_error: true
           - action: androidtv.adb_command
             target:
-              entity_id: media_player.android_tv_192_168_0_133
+              entity_id: media_player.your_tv_adb_player
             data:
-              command: input keyevent 224
+              command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
             continue_on_error: true
           # Wait for the TV to come up (the Fresco is slow: 2 GB RAM). Not up after 20 s:
           # wake it once more and give it 25 s. Still not up: say so and stop.
           - wait_template: >
-              {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
+              {{ states('media_player.your_tv_remote_player') not in ['off', 'unavailable', 'unknown'] }}
             timeout: "00:00:20"
             continue_on_timeout: true
           - if:
@@ -1284,16 +1523,16 @@ automation:
             then:
               - action: media_player.turn_on
                 target:
-                  entity_id: media_player.family_room
+                  entity_id: media_player.your_tv_remote_player
                 continue_on_error: true
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.android_tv_192_168_0_133
+                  entity_id: media_player.your_tv_adb_player
                 data:
-                  command: input keyevent 224
+                  command: "{{ states('input_text.fresco_wake_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 224' }}"
                 continue_on_error: true
               - wait_template: >
-                  {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
+                  {{ states('media_player.your_tv_remote_player') not in ['off', 'unavailable', 'unknown'] }}
                 timeout: "00:00:25"
                 continue_on_timeout: true
               - if:
@@ -1308,7 +1547,7 @@ automation:
                   - stop: the TV did not wake
           # Settle: go as soon as the TV reports an app (it does so a few seconds after it
           # comes on), then a short pause. Was a fixed 8 s after "on".
-          - wait_template: "{{ (state_attr('media_player.family_room', 'app_id') | default('', true) | string) != '' }}"
+          - wait_template: "{{ (state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string) != '' }}"
             timeout: "00:00:15"
             continue_on_timeout: true
           - delay:
@@ -1322,11 +1561,11 @@ automation:
                 # Same rule as sensor.fresco_current_input's takeover attribute, written out
                 # from the helper so no entity has to update first.
                 value_template: >-
-                  {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+                  {% set app = state_attr('media_player.your_tv_remote_player', 'app_id') | default('', true) | string %}
                   {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
                   {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
-                  {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
-                  {% if app == 'com.realtek.tv' %}{{ not is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') }}
+                  {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
+                  {% if app == tvapp %}{{ not is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') }}
                   {% elif app in home or app in art or app == '' %}true
                   {% else %}{{ not is_state('input_boolean.fresco_takeover_apps', 'on') }}
                   {% endif %}
@@ -1336,7 +1575,7 @@ automation:
                   name: Fresco
                   entity_id: automation.fresco_motion_on
                   message: >-
-                    Motion on: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.family_room', 'app_id') }}) and either motion may not take that over or there is nothing to take over, so it was left alone
+                    Motion on: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.your_tv_remote_player', 'app_id') }}) and either motion may not take that over or there is nothing to take over, so it was left alone
               - stop: left alone, takeover is off for this input
       # takeover: the TV was off a moment ago, or sits on an input motion may take over,
       # so whatever is in front is not being watched. start_art sends HOME first.
@@ -1365,14 +1604,14 @@ automation:
       # the TV on all night. last_changed covers both clear and unavailable.
       - condition: template
         value_template: >
-          {% set m = states.binary_sensor.sonoff_snzb_03pr2 %}
-          {{ not is_state('binary_sensor.sonoff_snzb_03pr2', 'on')
+          {% set m = states.binary_sensor.your_motion_sensor %}
+          {{ not is_state('binary_sensor.your_motion_sensor', 'on')
              and (m is none or (now() - m.last_changed).total_seconds()
                  >= (states('input_number.fresco_stay_on') | int(15)) * 60) }}
       - condition: not
         conditions:
           - condition: state
-            entity_id: media_player.family_room
+            entity_id: media_player.your_tv_remote_player
             state:
               - "off"
               - unavailable
@@ -1386,17 +1625,17 @@ automation:
       - choose:
           - conditions:
               - condition: template
-                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+                value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
             sequence:
               - action: androidtv.adb_command
                 target:
-                  entity_id: media_player.android_tv_192_168_0_133
+                  entity_id: media_player.your_tv_adb_player
                 data:
-                  command: input keyevent 223
+                  command: "{{ states('input_text.fresco_sleep_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 223' }}"
         default:
           - action: media_player.turn_off
             target:
-              entity_id: media_player.family_room
+              entity_id: media_player.your_tv_remote_player
 
   # -------------------------------------------------------------------------
   # 3. Apply the backlight whenever the lux-driven target changes (the light changed, or
@@ -1404,7 +1643,10 @@ automation:
   #    not called for every small flicker of the sensor
   # -------------------------------------------------------------------------
   - id: fresco_brightness_schedule
-    alias: "Fresco - Apply Lux-Driven Backlight"
+    # The alias keeps its historical wording on purpose: the entity id is made from it
+    # (automation.fresco_apply_scheduled_backlight) and the dashboard, and every install made
+    # before the lux-driven rewrite, use that id. It applies the LUX-DRIVEN level.
+    alias: "Fresco - Apply Scheduled Backlight"
     # restart + the delay = debounce: several changes in a row send one backlight call.
     mode: restart
     triggers:
@@ -1422,9 +1664,11 @@ automation:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
         state: "on"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
       # A TV that is off has no art in front: skip the ADB question the script would ask.
       - condition: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
         state: "on"
     actions:
       - delay:
@@ -1443,11 +1687,11 @@ automation:
     mode: restart
     triggers:
       - trigger: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
         attribute: app_id
         for: "00:00:20"
       - trigger: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
         to: "on"
         for: "00:00:20"
     conditions:
@@ -1457,6 +1701,8 @@ automation:
       - condition: state
         entity_id: input_boolean.fresco_backlight_overridden
         state: "on"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
     actions:
       - action: script.fresco_restore_backlight
 
@@ -1487,12 +1733,14 @@ automation:
         state: "off"
       - condition: template
         value_template: "{{ trigger.to_state is not none and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
+      - condition: template
+        value_template: "{{ not is_state('input_boolean.fresco_backlight_control_disabled', 'on') }}"
     actions:
       - delay:
           seconds: 2
       - action: androidtv.adb_command
         target:
-          entity_id: media_player.android_tv_192_168_0_133
+          entity_id: media_player.your_tv_adb_player
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
         continue_on_error: true
@@ -1501,7 +1749,7 @@ automation:
           level: "{{ trigger.to_state.state | int(70) }}"
           require_art: false
           mark: >-
-            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
             {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
 
   # -------------------------------------------------------------------------
@@ -1513,7 +1761,7 @@ automation:
     mode: queued
     triggers:
       - trigger: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
         to:
           - "off"
           - unavailable
@@ -1532,7 +1780,7 @@ automation:
       # Art was showing: Gallery by its app_id, or the screensaver, which is known by the
       # "backlight overridden" flag (art in front; it clears 20 s after art ends) because the
       # app_id the Remote entity reports for the screensaver is not known.
-      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in ['com.mk.tv.gallery', 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on'))) else 'off' }}"
+      - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery', states('input_text.fresco_screensaver_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on')) or (is_state('input_select.fresco_art_method', 'Custom app') and trigger.from_state.attributes.get('app_id') in states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list)) else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
 
@@ -1546,7 +1794,7 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
     conditions:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
@@ -1585,8 +1833,8 @@ automation:
           entity_id: input_boolean.fresco_resume_pending
       # Go as soon as the TV reports a screen worth acting on (was a fixed 10 s wait).
       - wait_template: >
-          {{ state_attr('media_player.family_room', 'app_id') in
-             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+          {{ state_attr('media_player.your_tv_remote_player', 'app_id') in
+             ((states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | list + [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery']) }}
         timeout: "00:00:15"
         continue_on_timeout: true
       - delay:
@@ -1598,14 +1846,14 @@ automation:
       - if:
           - condition: template
             value_template: >
-              {{ state_attr('media_player.family_room', 'app_id') not in
-                 ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+              {{ state_attr('media_player.your_tv_remote_player', 'app_id') not in
+                 ((states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | list + [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery']) }}
         then:
           - action: logbook.log
             data:
               name: Fresco
               entity_id: automation.fresco_resume_gallery_on_power_on
-              message: "Resume: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.family_room', 'app_id') }}), not the home screen or Gallery, so art was not resumed"
+              message: "Resume: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.your_tv_remote_player', 'app_id') }}), not the home screen or Gallery, so art was not resumed"
           - stop: not on home or Gallery
       - action: script.fresco_start_art
         data:
@@ -1623,25 +1871,24 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: media_player.family_room
+        entity_id: media_player.your_tv_remote_player
         attribute: app_id
-        to: com.realtek.tv
       - trigger: time_pattern
         minutes: "/1"
     conditions:
       - condition: template
-        value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.realtek.tv' }}"
+        value_template: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') == (states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv') }}"
     actions:
       - action: script.fresco_detect_input
 
   # -------------------------------------------------------------------------
-  # 6. Sensor health alert. Watches the Sonoff sensor and tells you when it is offline,
+  # 6. Sensor health alert. Watches the motion/light sensor and tells you when it is offline,
   #    silent or low on battery. Monitoring only: it never touches the TV, so it is NOT
   #    gated on the master switch. input_boolean.fresco_health_alerts_enabled silences it.
   #    What is wrong is always read from sensor.fresco_health_status, whichever trigger
   #    woke the automation:
   #      - offline: the light or motion entity has been unavailable for 10 minutes
-  #        (a `for:` trigger, so a ZHA blip or an HA restart is not an alert; changes from
+  #        (a `for:` trigger, so a connection blip or an HA restart is not an alert; changes from
   #        unavailable/unknown, and so the first state after a start, are ignored)
   #      - the status changed to Silent / Battery low / Battery critical
   #      - every 5 minutes: catches a problem that was already there at an HA restart or
@@ -1658,7 +1905,7 @@ automation:
     max_exceeded: silent
     triggers:
       - trigger: state
-        entity_id: sensor.sonoff_snzb_03pr2_illuminance
+        entity_id: sensor.your_lux_sensor
         to: unavailable
         not_from:
           - unavailable
@@ -1666,7 +1913,7 @@ automation:
         for: "00:10:00"
         id: offline
       - trigger: state
-        entity_id: binary_sensor.sonoff_snzb_03pr2
+        entity_id: binary_sensor.your_motion_sensor
         to: unavailable
         not_from:
           - unavailable
@@ -1707,7 +1954,7 @@ automation:
       - condition: template
         value_template: "{{ due }}"
       - variables:
-          battery_pct: "{{ states('sensor.sonoff_snzb_03pr2_battery') | float(0) | round(0) | int }}"
+          battery_pct: "{{ states('sensor.your_battery_sensor') | float(0) | round(0) | int }}"
           silent_h: "{{ state_attr('sensor.fresco_health_status', 'hours_since_report') | float(0) | round(1) }}"
           notification_id: "{{ 'fresco_health_battery' if kind.startswith('battery') else 'fresco_health_' ~ kind }}"
           title: >-
@@ -1716,13 +1963,13 @@ automation:
                 'battery_critical': 'Fresco sensor battery CRITICAL'}.get(kind, '') }}
           message: >-
             {% if kind == 'offline' %}
-            The family room Sonoff SNZB-03PR2 sensor has been offline for over 10 minutes. The TV will not wake when someone walks in, and the backlight is not following the room light (it stays at the normal level). Check the sensor's battery and its Zigbee signal (Settings > Devices > ZHA), or move it nearer a Zigbee router or plug.
+            The motion and light sensor (binary_sensor.your_motion_sensor) has been offline for over 10 minutes. The TV will not wake when someone walks in, and the backlight is not following the room light (it stays at the normal level). Check the sensor's battery and its connection (for Zigbee: signal strength, a nearer router or plug), or re-pair it.
             {% elif kind == 'silent' %}
-            The family room Sonoff SNZB-03PR2 sensor still shows as available but has reported nothing for {{ silent_h }} hours (the limit is {{ states('input_number.fresco_health_silent_hours') | float(6) | round(0) | int }}). Motion and light may be stale, so the TV may not wake and the backlight may not follow the room. Press the sensor's button to wake it, and check its battery and Zigbee signal in ZHA.
+            The motion and light sensor (binary_sensor.your_motion_sensor) still shows as available but has reported nothing for {{ silent_h }} hours (the limit is {{ states('input_number.fresco_health_silent_hours') | float(6) | round(0) | int }}). Motion and light may be stale, so the TV may not wake and the backlight may not follow the room. Press the sensor's button to wake it, and check its battery and connection.
             {% elif kind == 'battery_low' %}
-            The family room Sonoff SNZB-03PR2 sensor battery is at {{ battery_pct }} % (alert below {{ states('input_number.fresco_health_battery_low') | float(20) | round(0) | int }} %). Replace the battery soon, or the TV will stop waking on motion and the backlight will stop following the room.
+            The battery of the motion and light sensor (binary_sensor.your_motion_sensor) is at {{ battery_pct }} % (alert below {{ states('input_number.fresco_health_battery_low') | float(20) | round(0) | int }} %). Replace the battery soon, or the TV will stop waking on motion and the backlight will stop following the room.
             {% else %}
-            The family room Sonoff SNZB-03PR2 sensor battery is CRITICAL at {{ battery_pct }} % (below {{ states('input_number.fresco_health_battery_critical') | float(10) | round(0) | int }} %). It will stop working soon. Replace the battery now, or the TV will not wake on motion and the backlight will stop following the room.
+            The battery of the motion and light sensor (binary_sensor.your_motion_sensor) is CRITICAL at {{ battery_pct }} % (below {{ states('input_number.fresco_health_battery_critical') | float(10) | round(0) | int }} %). It will stop working soon. Replace the battery now, or the TV will not wake on motion and the backlight will stop following the room.
             {% endif %}
       - action: script.fresco_health_notify
         data:
@@ -1750,13 +1997,13 @@ automation:
       - trigger: state
         entity_id: sensor.fresco_health_status
       - trigger: state
-        entity_id: sensor.sonoff_snzb_03pr2_battery
+        entity_id: sensor.your_battery_sensor
       - trigger: time_pattern
         minutes: "/5"
     actions:
       - variables:
           status: "{{ states('sensor.fresco_health_status') }}"
-          batt: "{{ states('sensor.sonoff_snzb_03pr2_battery') }}"
+          batt: "{{ states('sensor.your_battery_sensor') }}"
           offline_open: "{{ states('input_number.fresco_health_offline_sent') | float(0) > 0 }}"
           silent_open: "{{ states('input_number.fresco_health_silent_sent') | float(0) > 0 }}"
           low_open: "{{ states('input_number.fresco_health_battery_low_sent') | float(0) > 0 }}"
@@ -1781,7 +2028,7 @@ automation:
               notification_id: fresco_health_back
               kind: ""
               title: "Fresco sensor is back"
-              message: "The family room Sonoff SNZB-03PR2 sensor is reporting again. The TV wakes on motion and the backlight follows the room light."
+              message: "The motion and light sensor is reporting again. The TV wakes on motion and the backlight follows the room light."
       - if:
           - condition: template
             value_template: "{{ offline_clear }}"

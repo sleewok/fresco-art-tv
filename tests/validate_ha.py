@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-ROOT = Path(sys.argv[1])
+ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
 PKG = ROOT / "homeassistant" / "packages"
 FILES = [PKG / "fresco_art.yaml", ROOT / "homeassistant" / "dashboard_fresco.yaml"]
 TZ = timezone(timedelta(hours=-5))  # fixed local offset for the simulation
@@ -92,6 +92,7 @@ def _is_number(x):
 env.filters["is_number"] = _is_number  # HA filter
 env.filters["regex_match"] = lambda v, pat, ignorecase=False: __import__("re").match(pat, str(v), __import__("re").I if ignorecase else 0) is not None  # HA filter
 env.filters["log"] = lambda v, base=2.718281828459045: __import__("math").log(float(v), base)  # HA filter (natural log by default)
+env.filters["regex_replace"] = lambda v, find="", replace="", ignorecase=False: __import__("re").sub(find, replace, str(v), flags=__import__("re").I if ignorecase else 0)  # HA filter
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
 
 
@@ -181,7 +182,7 @@ def at(h, m):
 a = docs["fresco_art.yaml"]
 ART_RAW = (PKG / "fresco_art.yaml").read_text(encoding="utf-8")
 DASH_RAW = (ROOT / "homeassistant" / "dashboard_fresco.yaml").read_text(encoding="utf-8")
-LUX = "sensor.sonoff_snzb_03pr2_illuminance"
+LUX = "sensor.your_lux_sensor"
 
 print("\n3a. Quiet windows: auto-on allowed (window 1 = 23:00-07:00 enabled, window 2 = 13:00-15:00 disabled)")
 allowed_t = tmpl(a, "binary_sensor", "Fresco auto-on allowed now")
@@ -282,7 +283,7 @@ check("helpers missing -> defaults still work", render(lvl_t, {"sensor.fresco_lu
 check("level sensor uses the smoothed lux, not the raw sensor", LUX in lvl_t, False)
 check("night follows lux too: no sun entity used", "sun." in ART_RAW, False)
 check("no weather entity is used", "weather." in ART_RAW, False)
-check("motion comes from the Sonoff sensor", "binary_sensor.sonoff_snzb_03pr2" in yaml.safe_dump(a["automation"]) and "heat_commander" not in yaml.safe_dump(a), True)
+check("motion comes from the configured motion placeholder", "binary_sensor.your_motion_sensor" in yaml.safe_dump(a["automation"]), True)
 print("  sample curve:", {v: level(str(v)) for v in (0, 5, 10, 20, 30, 70, 100, 300, 500, 800)})
 
 print("\n3d. Helpers")
@@ -338,7 +339,7 @@ check("dex checksum and signature are consistent",
       (zlib.adler32(dex[12:]) & 0xffffffff == int.from_bytes(dex[8:12], "little"), hashlib.sha1(dex[32:]).digest() == dex[12:32]), (True, True))
 check("art gate is a top-level condition (not inside an if block)", any("DreamActivity" in yaml.safe_dump(x["if"]) for x in sp["sequence"] if x.get("if")), False)
 gate_cond = next(x for x in sp["sequence"] if x.get("condition") == "template" and "DreamActivity" in x["value_template"])["value_template"]
-ADBE = "media_player.android_tv_192_168_0_133"
+ADBE = "media_player.your_tv_adb_player"
 RESP = lambda act: State("idle", {"adb_response": f"    topResumedActivity=ActivityRecord{{e3 u0 {act} t1}}"})
 for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
                   ("com.google.android.apps.tv.dreamx/android.service.dreams.DreamActivity", "True"),
@@ -376,7 +377,7 @@ for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "False"),
     check(f"restore when {act.split('/')[-1]} is in front", render(not_art, {ADBE: RESP(act)}, at(12, 0)), want)
 rsa = auto("Fresco - Restore Normal Backlight After Art")
 check("restore triggers wait 20 s", sorted(t["for"] for t in rsa["triggers"]), ["00:00:20", "00:00:20"])
-check("restore automation gated on master switch and flag", sorted(c["entity_id"] for c in rsa["conditions"]),
+check("restore automation gated on master switch and flag (and the backlight-control switch)", sorted(c["entity_id"] for c in rsa["conditions"] if "entity_id" in c),
       ["input_boolean.fresco_automation_enabled", "input_boolean.fresco_backlight_overridden"])
 SA_CHOOSE = next(x for x in a["script"]["fresco_start_art"]["sequence"] if "choose" in x)["choose"]
 art_m = {c["conditions"][0]["state"]: c for c in SA_CHOOSE}
@@ -389,7 +390,7 @@ for act, idx, want in (("com.google.android.apps.tv.dreamx/android.service.dream
                        ("com.google.android.apps.tv.launcherx/.home.HomeActivity", 3, "True")):
     check(f"ambient_back stops? {act.split('/')[-1]} press {idx}", render(rep["until"], {ADBE: RESP(act)}, at(12, 0), repeat={"index": idx}), want)
 check("ambient_back presses a single BACK per round", [x["data"]["command"] for x in rep["sequence"] if x.get("action") == "androidtv.adb_command"][0].split(";")[0], "input keyevent 4")
-not_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "not ('launcherx'" in x["if"][0]["value_template"])
+not_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "not (home | select" in x["if"][0]["value_template"] and "'DreamActivity' not in r" not in x["if"][0]["value_template"])
 not_home = not_home_if["if"][0]["value_template"]
 check("screensaver: not on the home screen -> logs why and stops the whole run", ([x.get("action") for x in not_home_if["then"] if "action" in x], any("stop" in x for x in not_home_if["then"])),
       (["logbook.log"], True))
@@ -398,7 +399,7 @@ for act, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", "F
                   ("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
                   ("com.netflix.ninja/.MainActivity", "True")):
     check(f"ambient_back sends BACK only from home (stops otherwise): {act.split('/')[-1]}", render(not_home, {ADBE: RESP(act)}, at(12, 0)), want)
-go_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "'com.mk.tv.gallery' in r" in x["if"][0]["value_template"])
+go_home_if = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "gp in r" in x["if"][0]["value_template"])
 go_home_t = go_home_if["if"][0]["value_template"]
 # (activity, takeover, HOME first?)
 for act, tko, want in (("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", False, "True"),      # power-on landed in Gallery
@@ -439,8 +440,8 @@ check("manual asks the TV before setting", any(x.get("action") == "androidtv.adb
 rd = a["script"]["fresco_read_backlight"]["sequence"]
 check("read script uses -1 and writes only the slider", ("fresco.Pq -1" in next(x for x in rd if x.get("action") == "androidtv.adb_command")["data"]["command"],
       [x["target"]["entity_id"] for x in rd if x.get("action") == "input_number.set_value"]), (True, ["input_number.fresco_manual_backlight"]))
-parse = rd[2]["variables"]["tv_level"]
-okc = rd[3]["value_template"]
+parse = next(x for x in rd if "variables" in x)["variables"]["tv_level"]
+okc = next(x for x in rd if x.get("condition") == "template" and "regex_match" in x["value_template"])["value_template"]
 for resp, want in (("70", "70"), ("70\n", "70"), ("ok\n45\n", "45"), ("", ""), ("Exception foo", "Exception foo")):
     got = render(parse, {ADBE: State("idle", {"adb_response": resp})}, at(12, 0))
     check(f"read parse {resp!r}", got, want)
@@ -457,7 +458,7 @@ gal = next(c for c in gal if "Gallery app" in yaml.safe_dump(c["conditions"]))
 rep = next(x for x in gal["sequence"] if "repeat" in x)["repeat"]
 screen_t = next(x for x in rep["sequence"] if "variables" in x)["variables"]["screen"]
 until_t = rep["until"]
-adb = "media_player.android_tv_192_168_0_133"
+adb = "media_player.your_tv_adb_player"
 R = lambda act: f"    topResumedActivity=ActivityRecord{{e354afd u0 {act} t147}}"
 cases = {
     "com.mk.tv.gallery/.ui.ImagePlayActivity": "slideshow",
@@ -502,7 +503,7 @@ check("start art: ADB unavailable is a top-level gate that logs and stops", ([x.
       render(sa_top[0]["if"][0]["value_template"], {ADBE: State("unavailable")}, now), render(sa_top[0]["if"][0]["value_template"], {ADBE: State("idle")}, now)),
       (["logbook.log"], True, "True", "False"))
 sa_ends = {m: [x for x in art_m[m]["sequence"] if x.get("if") and any(y.get("action") == "logbook.log" for y in x["then"])] for m in art_m}
-check("start art: both art methods log a reason when they give up", {m: len(v) >= 1 for m, v in sa_ends.items()}, {"Screensaver": True, "Gallery app": True})
+check("start art: every art method logs a reason when it gives up", {m: len(v) >= 1 for m, v in sa_ends.items()}, {"Screensaver": True, "Gallery app": True, "Custom app": True})
 last_set = art_m["Gallery app"]["sequence"][-1]
 check("Gallery: the backlight is set directly after the confirmed slideshow (no second ADB check)",
       (last_set["action"], last_set["data"]["require_art"], last_set["data"]["mark"]), ("script.fresco_set_picture_backlight", False, True))
@@ -544,7 +545,7 @@ home = res_if["if"][0]["value_template"]
 for app, want in (("com.google.android.apps.tv.launcherx", "True"), ("com.mk.tv.gallery", "True"),  # back in Gallery: one Enter
                   ("com.netflix.ninja", "False"), ("com.realtek.tv", "False"), (None, "False")):
     # the `if` is true when the resume must give up
-    check(f"resume acts when {app} is in front", "False" if render(home, {"media_player.family_room": State("on", {"app_id": app} if app else {})}, now) == "True" else "True", want)
+    check(f"resume acts when {app} is in front", "False" if render(home, {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {})}, now) == "True" else "True", want)
 check("resume that gives up logs why and stops the run", ([x.get("action") for x in res_if["then"] if "action" in x], any("stop" in x for x in res_if["then"])), (["logbook.log"], True))
 
 print("\n3h. Off automation reads the stay-on helper directly (15 min here)")
@@ -553,15 +554,15 @@ off_t = find_cond(off["conditions"], "last_changed")
 for motion, mins, want in (("off", 14, "False"), ("off", 15, "True"), ("off", 40, "True"),
                            ("unavailable", 20, "True"),  # HomeKit drop must not keep the TV on
                            ("on", 40, "False")):
-    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)),
+    s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)),
          "input_number.fresco_stay_on": State("15")}
     check(f"motion {motion} for {mins} min", render(off_t, s, now), want)
 for stay, mins, motion, want in (("30", 20, "off", "False"), ("30", 31, "off", "True"), ("1", 2, "off", "True"), ("240", 200, "off", "False"),
                                  ("unavailable", 14, "off", "False"), ("unavailable", 15, "off", "True")):  # unset helper -> 15
-    s = {"binary_sensor.sonoff_snzb_03pr2": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
+    s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
     check(f"stay-on {stay}, motion {motion} for {mins} min", render(off_t, s, now), want)
 check("off reads input_number.fresco_stay_on", "input_number.fresco_stay_on" in off_t, True)
-check("off uses ADB SLEEP when ADB is up", off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], "input keyevent 223")
+check("off uses ADB SLEEP when ADB is up", render(off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], {}, now), "input keyevent 223")
 
 print("\n3j. Showing-art and off-eligible guards")
 ids = "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
@@ -571,7 +572,7 @@ for app, lst, want_art, want_elig in (("com.mk.tv.gallery", ids, "True", "True")
                                       ("com.netflix.ninja", ids, "False", "False"),
                                       (None, ids + ",", "False", "False"),     # trailing comma + no app_id
                                       (None, "", "False", "False")):          # empty list + no app_id
-    s = {"media_player.family_room": State("on", {"app_id": app} if app else {}), "input_text.fresco_art_app_ids": State(lst)}
+    s = {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {}), "input_text.fresco_art_app_ids": State(lst)}
     got_art = render(art_t, s, now)
     s["binary_sensor.fresco_showing_art"] = State("on" if got_art == "True" else "off")
     check(f"app={app} list={'(empty)' if not lst else '...' + lst[-12:]}", (got_art, render(elig_t, s, now)), (want_art, want_elig))
@@ -579,7 +580,7 @@ for app, lst, want_art, want_elig in (("com.mk.tv.gallery", ids, "True", "True")
 print("\n3k. Motion-on: 'TV is off' condition and trigger")
 mon = auto("Fresco - Motion On")
 check("trigger ignores unavailable -> on", sorted(mon["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
-tv_off = find_cond(mon["conditions"], "media_player.android_tv_192_168_0_133")
+tv_off = find_cond(mon["conditions"], "media_player.your_tv_adb_player")
 TKO = lambda h1="off", h2="off", h3="off", oth="off", apps="off": {
     "input_boolean.fresco_takeover_hdmi1": State(h1), "input_boolean.fresco_takeover_hdmi2": State(h2), "input_boolean.fresco_takeover_hdmi3": State(h3),
     "input_boolean.fresco_takeover_other_input": State(oth), "input_boolean.fresco_takeover_apps": State(apps),
@@ -587,7 +588,7 @@ TKO = lambda h1="off", h2="off", h3="off", oth="off", apps="off": {
 for tv, adb, want in (("off", "playing", "True"), ("unavailable", "playing", "False"), ("unavailable", "paused", "False"),
                       ("unknown", "off", "True"), ("unavailable", "standby", "True"),
                       ("on", "off", "False"), ("unavailable", "unavailable", "True")):
-    s_ = {"media_player.family_room": State(tv), "media_player.android_tv_192_168_0_133": State(adb), **TKO(h1="on", h2="on", h3="on", oth="on", apps="on")}
+    s_ = {"media_player.your_tv_remote_player": State(tv), "media_player.your_tv_adb_player": State(adb), **TKO(h1="on", h2="on", h3="on", oth="on", apps="on")}
     check(f"tv={tv} adb={adb} (TV with no app_id and all switches on)", render(tv_off, s_, now), want)
 # TV already on: only an input / app whose switch is on, never home or art
 for app, sw, want in (("com.realtek.tv", dict(h2="on"), "True"), ("com.realtek.tv", dict(), "False"), ("com.realtek.tv", dict(apps="on"), "False"),
@@ -596,14 +597,16 @@ for app, sw, want in (("com.realtek.tv", dict(h2="on"), "True"), ("com.realtek.t
                       ("com.google.android.apps.tv.launcherx", dict(h1="on", h2="on", h3="on", oth="on", apps="on"), "False"),
                       ("com.mk.tv.gallery", dict(h1="on", h2="on", h3="on", oth="on", apps="on"), "False"),
                       ("com.google.android.apps.tv.dreamx", dict(apps="on"), "False"), (None, dict(apps="on", h1="on"), "False")):
-    s_ = {"media_player.family_room": State("on", {"app_id": app} if app else {}), "media_player.android_tv_192_168_0_133": State("playing"), **TKO(**sw)}
+    s_ = {"media_player.your_tv_remote_player": State("on", {"app_id": app} if app else {}), "media_player.your_tv_adb_player": State("playing"), **TKO(**sw)}
     check(f"TV on, app_id={app}, switches {sw or 'all off'}", render(tv_off, s_, now), want)
-check("Cast entity not used anywhere", "googletv6032" in yaml.safe_dump(a), False)
-check("brightness automation ignores restart", sorted(auto("Fresco - Apply Lux-Driven Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
-check("brightness automation ignores going unavailable too (template reload)", sorted(auto("Fresco - Apply Lux-Driven Backlight")["triggers"][0].get("not_to", [])), ["unavailable", "unknown"])
+check("Cast entity not used anywhere", "media_player.cast" in yaml.safe_dump(a), False)
+check("brightness automation ignores restart", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_from", [])), ["unavailable", "unknown"])
+check("brightness automation ignores going unavailable too (template reload)", sorted(auto("Fresco - Apply Scheduled Backlight")["triggers"][0].get("not_to", [])), ["unavailable", "unknown"])
 
 print("\n3i. Load-defaults script: render every action, check the values, never touch the master switch")
-ld = a["script"]["fresco_load_defaults"]["sequence"]
+DEV_STEPS = a["script"]["fresco_load_device_defaults"]["sequence"]
+check("load defaults calls the device-defaults script exactly once", [x["action"] for x in a["script"]["fresco_load_defaults"]["sequence"]].count("script.fresco_load_device_defaults"), 1)
+ld = [y for x in a["script"]["fresco_load_defaults"]["sequence"] for y in (DEV_STEPS if x["action"] == "script.fresco_load_device_defaults" else [x])]
 got_vals = {}
 bad = []
 for step in ld:
@@ -639,6 +642,10 @@ check("values set", got_vals, {
     "input_boolean.fresco_resume_enabled": True,
     "input_boolean.fresco_takeover_hdmi1": False, "input_boolean.fresco_takeover_hdmi2": False, "input_boolean.fresco_takeover_hdmi3": False,
     "input_boolean.fresco_takeover_other_input": True, "input_boolean.fresco_takeover_apps": False,
+    "input_text.fresco_home_app_ids": "com.google.android.apps.tv.launcherx,com.google.android.tvlauncher", "input_text.fresco_gallery_package": "com.mk.tv.gallery",
+    "input_text.fresco_gallery_launch": "com.mk.tv.gallery/.ui.main.SplashActivity", "input_text.fresco_screensaver_package": "com.google.android.apps.tv.dreamx",
+    "input_text.fresco_input_app_id": "com.realtek.tv", "input_text.fresco_input_source_command": "settings get global current_source",
+    "input_text.fresco_wake_command": "input keyevent 224", "input_text.fresco_sleep_command": "input keyevent 223",
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
     "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
     **{f"input_number.fresco_health_{k}_sent": 0.0 for k in ("offline", "silent", "battery_low", "battery_critical")}})
@@ -648,7 +655,7 @@ check("defaults script leaves the manual slider alone", "fresco_manual_backlight
 print("\n3m. Removed entities are gone")
 REMOVED = ["fresco_block", "fresco_sky", "fresco_room_dim", "fresco_room_dark", "fresco_overcast_lux", "fresco_dark_lux",
            "fresco_schedule_block", "fresco_stay_on_minutes", "fresco_load_default_schedule", "load default schedule",
-           "scheduled backlight", "start_today", "sky detection", "New-FrescoBlocks", "fresco_art_blocks"]
+           "start_today", "sky detection", "New-FrescoBlocks", "fresco_art_blocks"]
 for nm, raw in (("fresco_art.yaml", ART_RAW), ("dashboard_fresco.yaml", DASH_RAW)):
     check(f"{nm}: no removed entity or alias", [r for r in REMOVED if r.lower() in raw.lower()], [])
 check("blocks file and generator are deleted", [p for p in ("homeassistant/packages/fresco_art_blocks.yaml", "scripts/New-FrescoBlocks.ps1") if (ROOT / p).exists()], [])
@@ -668,10 +675,6 @@ for g in a["template"]:
     for kind in ("sensor", "binary_sensor"):
         known |= {f"{kind}.{slug(e['name'])}" for e in g.get(kind, [])}
 known |= {f"automation.{slug(x['alias'])}" for x in a["automation"]}
-# The apply automation was created under an older alias ("Apply Scheduled Backlight"), so its
-# live entity id is still automation.fresco_apply_scheduled_backlight (the entity id does not
-# follow later alias changes). The Debug tab uses the live id.
-known.add("automation.fresco_apply_scheduled_backlight")
 
 
 def dash_entities(o):
@@ -694,7 +697,7 @@ def dash_entities(o):
 
 
 used = sorted(set(dash_entities(docs["dashboard_fresco.yaml"])))
-EXTERNAL = ("sensor.sonoff_", "binary_sensor.sonoff_", "media_player.family_room", "script.turn_on", "automation.trigger")
+EXTERNAL = ("sensor.your_", "binary_sensor.your_", "media_player.your_", "remote.your_", "notify.your_", "script.turn_on", "automation.trigger")
 missing = [e for e in used if e not in known and not e.startswith(EXTERNAL)]
 check("dashboard entities all exist in the package (or are allowed externals)", missing, [])
 print(f"  dashboard references {len(used)} entities")
@@ -742,7 +745,7 @@ check("debug helpers present, ids prefixed fresco_debug_ (level 0-100, screen te
       (a["input_number"]["fresco_debug_level"]["min"], a["input_number"]["fresco_debug_level"]["max"], a["input_text"]["fresco_debug_screen"]["max"]), (0, 100, 255))
 # Every template in every debug script renders without error.
 dstore = {ADBE: State("idle", {"adb_response": R("com.mk.tv.gallery/.ui.ImagePlayActivity")}), "input_number.fresco_debug_level": State("40.0"),
-          "media_player.family_room": State("on", {"app_id": "com.mk.tv.gallery"})}
+          "media_player.your_tv_remote_player": State("on", {"app_id": "com.mk.tv.gallery"})}
 rendered = 0
 bad_t = []
 for name, scr in DSCR.items():
@@ -759,8 +762,9 @@ check("set-backlight script: sends the test level, require_art false, to the set
       (dsl["action"], render(dsl["data"]["level"], dstore, at(12, 0)), dsl["data"]["require_art"]), ("script.fresco_set_picture_backlight", "40", False))
 check("set-backlight script: level unset -> 70", render(dsl["data"]["level"], {}, at(12, 0)), "70")
 cmds = {k: [x["data"]["command"] for x in v["sequence"] if x.get("action") == "androidtv.adb_command"] for k, v in DSCR.items()}
-check("wake is ADB keycode 224, sleep keycode 223, open Gallery is one am start",
-      (cmds["fresco_debug_wake"], cmds["fresco_debug_sleep"], cmds["fresco_debug_open_gallery"]),
+check("wake is ADB keycode 224, sleep keycode 223, open Gallery is one am start (helpers empty: built-in defaults)",
+      ([render(c, {}, at(12, 0)) for c in cmds["fresco_debug_wake"]], [render(c, {}, at(12, 0)) for c in cmds["fresco_debug_sleep"]],
+       [render(c, {}, at(12, 0)) for c in cmds["fresco_debug_open_gallery"]]),
       (["input keyevent 224"], ["input keyevent 223"], ["am start -n com.mk.tv.gallery/.ui.main.SplashActivity"]))
 check("HOME and BACK are single Remote key presses",
       [(x["action"], x["data"]["command"]) for k in ("fresco_debug_home", "fresco_debug_back") for x in DSCR[k]["sequence"]],
@@ -799,8 +803,9 @@ check("no automation references a debug script or helper", "fresco_debug" in yam
 check("no non-debug script references a debug script or helper",
       [k for k, v in a["script"].items() if not k.startswith("fresco_debug_") and "fresco_debug" in yaml.safe_dump(v)], [])
 check("no template sensor reads a debug helper", "fresco_debug" in yaml.safe_dump(a["template"]), False)
-check("debug scripts touch only the two debug helpers",
-      sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}),
+check("debug scripts touch only the two debug helpers (they only READ the device-setting helpers for wake, sleep and the Gallery launch)",
+      sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}
+             - {"input_text.fresco_wake_command", "input_text.fresco_sleep_command", "input_text.fresco_gallery_launch"}),
       ["input_number.fresco_debug_level", "input_text.fresco_debug_screen"])
 check("no debug script is referenced anywhere else in the package (comments aside)",
       [m for m in re.findall(r"script\.fresco_debug_\w+", re.sub(r"(?m)^\s*#.*$", "", ART_RAW))], [])
@@ -866,7 +871,7 @@ check("live panel: every script and automation row shows last-triggered",
       sorted(e["entity"] for e in rows if e.get("secondary_info") != "last-triggered" and e["entity"].split(".")[0] in ("script", "automation")), [])
 check("live panel lists all scripts and automations", sorted((SCRIPTS_ON_TAB | set(AUTOS)) - {e["entity"] for e in rows}), [])
 check("live panel shows TV, motion, lux, smoothed lux, target, auto-on, showing art, overridden, resume pending, TV backlight slider",
-      sorted({"media_player.family_room", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_illuminance", "sensor.fresco_lux_smoothed", "sensor.fresco_backlight_level",
+      sorted({"media_player.your_tv_remote_player", "binary_sensor.your_motion_sensor", "sensor.your_lux_sensor", "sensor.fresco_lux_smoothed", "sensor.fresco_backlight_level",
               "binary_sensor.fresco_auto_on_allowed_now", "binary_sensor.fresco_showing_art", "input_boolean.fresco_backlight_overridden",
               "input_boolean.fresco_resume_pending", "input_number.fresco_manual_backlight", "sensor.fresco_current_input"} - {e["entity"] for e in rows}), [])
 check("live panel shows the detected input with its takeover and source attributes",
@@ -898,7 +903,7 @@ print("\n3p. Sensor health: status sensor, alert triggers, reminders, messages, 
 import ast
 
 HNOW = at(12, 0)
-LUXE, MOT, BAT = "sensor.sonoff_snzb_03pr2_illuminance", "binary_sensor.sonoff_snzb_03pr2", "sensor.sonoff_snzb_03pr2_battery"
+LUXE, MOT, BAT = "sensor.your_lux_sensor", "binary_sensor.your_motion_sensor", "sensor.your_battery_sensor"
 HSTAT = "sensor.fresco_health_status"
 status_ent = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco health status")
 st_t = status_ent["state"]
@@ -1080,7 +1085,7 @@ check("message templates render with no error and nothing is left unrendered",
 check("titles", {k: v["title"] for k, v in T.items()},
       {"offline": "Fresco sensor OFFLINE", "silent": "Fresco sensor SILENT", "battery_low": "Fresco sensor battery low", "battery_critical": "Fresco sensor battery CRITICAL"})
 check("offline message says what is affected and what to do",
-      all(w in T["offline"]["message"] for w in ("over 10 minutes", "TV will not wake", "backlight", "Check the sensor's battery", "ZHA")), True)
+      all(w in T["offline"]["message"] for w in ("over 10 minutes", "TV will not wake", "backlight", "Check the sensor's battery", "binary_sensor.your_motion_sensor")), True)
 check("silent message: hours, limit, what is affected, what to do",
       all(w in T["silent"]["message"] for w in ("7.2 hours", "limit is 6", "still shows as available", "TV may not wake", "Press the sensor's button")), True)
 check("battery low message: level, limit, what to do", all(w in T["battery_low"]["message"] for w in ("at 18 %", "below 20 %", "Replace the battery soon")), True)
@@ -1104,8 +1109,8 @@ nseq = nt["sequence"]
 pn = [x for x in nseq if x.get("action") == "persistent_notification.create"]
 push = [x for x in nseq if str(x.get("action", "")).startswith("notify.")]
 check("delivery: one persistent notification and one push", (len(pn), len(push)), (1, 1))
-check("delivery: push goes through notify.mobile_app_pixel_9a with continue_on_error", [(x["action"], x.get("continue_on_error")) for x in push],
-      [("notify.mobile_app_pixel_9a", True)])
+check("delivery: push goes through notify.your_phone_notify with continue_on_error", [(x["action"], x.get("continue_on_error")) for x in push],
+      [("notify.your_phone_notify", True)])
 check("delivery: the persistent notification is created before the push", nseq.index(pn[0]) < nseq.index(push[0]), True)
 check("delivery: the persistent notification does not use continue_on_error (it is the one that must work)", "continue_on_error" in pn[0], False)
 check("delivery: persistent notification id comes from notification_id; the push tag is the same id (a repeat replaces)",
@@ -1237,7 +1242,7 @@ check("dashboard: every health entity shown exists (also covered by the all-enti
 
 print("\n3q. Input handling: detection, per-input takeover, motion gate, audit fixes")
 CUR = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco current input")
-TV, DET = "media_player.family_room", "input_text.fresco_input_source"
+TV, DET = "media_player.your_tv_remote_player", "input_text.fresco_input_source"
 
 
 def cur_store(tv="on", app="com.realtek.tv", src="HDMI2", **sw):
@@ -1281,11 +1286,11 @@ check("current input with no helper states at all", render(CUR["state"], {TV: St
 check("current input with no TV entity at all", render(CUR["state"], {}, now), "Off")
 check("current input source attribute and app_id render", (render(CUR["attributes"]["source"], cur_store(), now), render(CUR["attributes"]["app_id"], cur_store(), now)),
       ("HDMI2", "com.realtek.tv"))
-check("current input never reads the ADB entity (its app_id reads 'Window}' on an HDMI input)", "android_tv_192_168_0_133" in yaml.safe_dump(CUR), False)
+check("current input never reads the ADB entity (its app_id reads 'Window}' on an HDMI input)", "your_tv_adb_player" in yaml.safe_dump(CUR), False)
 
 # The detect script
 det = a["script"]["fresco_detect_input"]
-check("detect: read-only ADB command", [x["data"]["command"] for x in det["sequence"] if x.get("action") == "androidtv.adb_command"], ["settings get global current_source"])
+check("detect: read-only ADB command (helper empty: built-in default)", [render(x["data"]["command"], {}, now) for x in det["sequence"] if x.get("action") == "androidtv.adb_command"], ["settings get global current_source"])
 check("detect: top-level ADB gate, single mode", (det["sequence"][0]["condition"], det["mode"]), ("template", "single"))
 raw_t = next(x for x in det["sequence"] if "variables" in x)["variables"]["raw"]
 ok_t = next(x for x in det["sequence"] if x.get("if"))["if"][0]["value_template"]
@@ -1337,9 +1342,9 @@ check("motion-on tv_was_off variable", (render(mact[0]["variables"]["tv_was_off"
 # read-input automation
 rti = auto("Fresco - Read TV Input")
 check("read-input automation: on reaching the TV app and every minute, only while it is there, not gated on the master switch",
-      ([t["trigger"] for t in rti["triggers"]], rti["triggers"][0]["to"], rti["triggers"][0]["attribute"], rti["triggers"][1]["minutes"],
+      ([t["trigger"] for t in rti["triggers"]], "to" in rti["triggers"][0], rti["triggers"][0]["attribute"], rti["triggers"][1]["minutes"],
        "fresco_automation_enabled" in yaml.safe_dump(rti), rti["mode"]),
-      (["state", "time_pattern"], "com.realtek.tv", "app_id", "/1", False, "single"))
+      (["state", "time_pattern"], False, "app_id", "/1", False, "single"))
 check("read-input condition",
       (render(rti["conditions"][0]["value_template"], {TV: State("on", {"app_id": "com.realtek.tv"})}, now), render(rti["conditions"][0]["value_template"], {TV: State("on", {"app_id": "com.mk.tv.gallery"})}, now),
        render(rti["conditions"][0]["value_template"], {}, now)), ("True", "False", "False"))
@@ -1363,15 +1368,15 @@ for resp, want in (("70", "True"), ("36\n", "True"), ("", "False"), ("Exception 
 check("failed backlight: flag goes ON only when marking, never OFF; always a logbook line",
       ([x.get("action") for x in sp_ok["else"] if "action" in x], sp_ok["else"][0]["then"][0]["action"]), (["logbook.log"], "input_boolean.turn_on"))
 check("failed backlight message renders", "did not confirm level 35" in render(sp_ok["else"][1]["data"]["message"], {}, now, level=35, pq_reply="boom"), True)
-ap_auto = auto("Fresco - Apply Lux-Driven Backlight")
+ap_auto = auto("Fresco - Apply Scheduled Backlight")
 check("lux-driven apply is skipped while the TV is not on (no wasted ADB call)",
-      any(isinstance(c, dict) and c.get("entity_id") == "media_player.family_room" and c.get("state") == "on" for c in ap_auto["conditions"]), True)
+      any(isinstance(c, dict) and c.get("entity_id") == "media_player.your_tv_remote_player" and c.get("state") == "on" for c in ap_auto["conditions"]), True)
 off_a = auto("Fresco - Off After Stay-On Time")
 off_c = find_cond(off_a["conditions"], "last_changed")
 check("off timer: a missing motion entity does not break the template (counts as old)",
       render(off_c, {"input_number.fresco_stay_on": State("15")}, now), "True")
 check("off timer is unchanged on an HDMI / AV input: only art or home is eligible",
-      [render(tmpl(a, "binary_sensor", "Fresco off eligible"), {"media_player.family_room": State("on", {"app_id": app}), "input_text.fresco_art_app_ids": State("com.mk.tv.gallery"),
+      [render(tmpl(a, "binary_sensor", "Fresco off eligible"), {"media_player.your_tv_remote_player": State("on", {"app_id": app}), "input_text.fresco_art_app_ids": State("com.mk.tv.gallery"),
                                                                 "binary_sensor.fresco_showing_art": State("off")}, now)
        for app in ("com.realtek.tv", "com.google.android.apps.tv.launcherx")], ["False", "True"])
 for nm_, mode_ in (("fresco_set_picture_backlight", "queued"), ("fresco_apply_brightness", "queued"), ("fresco_restore_backlight", "single"), ("fresco_read_backlight", "single"),
@@ -1394,6 +1399,242 @@ check("dashboard Debug has the Read TV input script tile and automation Run",
       (["script.fresco_detect_input"], ["automation.fresco_read_tv_input"]))
 check("dashboard: the input toggles are on the Control tab only (not duplicated elsewhere)",
       [v["title"] for v in views if "fresco_takeover_hdmi1" in yaml.safe_dump(v)], ["Control"])
+
+print("\n3r. Backlight control is optional (switch on = the TV's backlight is never touched; default = enabled, as built)")
+BLG = "input_boolean.fresco_backlight_control_disabled"
+check("helper exists, no initial, named DISABLED (a fresh helper is off, so control stays enabled)",
+      ("fresco_backlight_control_disabled" in a["input_boolean"], "initial" in a["input_boolean"]["fresco_backlight_control_disabled"],
+       "DISABLED" in a["input_boolean"]["fresco_backlight_control_disabled"]["name"]),
+      (True, False, True))
+gate_tpl = lambda c: isinstance(c, dict) and c.get("condition") == "template" and "fresco_backlight_control_disabled" in c.get("value_template", "")
+gate_states = lambda src: [render(src, {BLG: State(v)} if v is not None else {}, now) for v in ("on", "off", "unknown", "unavailable", None)]
+GATE_WANT = ["False", "True", "True", "True", "True"]
+for nm_ in ("fresco_set_picture_backlight", "fresco_restore_backlight", "fresco_read_backlight"):
+    seq_ = a["script"][nm_]["sequence"]
+    check(f"{nm_}: the first step is a top-level gate", gate_tpl(seq_[0]), True)
+    check(f"{nm_}: gate stops only when the switch is ON (off, missing or unknown = enabled, as before)", gate_states(seq_[0]["value_template"]), GATE_WANT)
+for al_ in ("Fresco - Apply Scheduled Backlight", "Fresco - Restore Normal Backlight After Art", "Fresco - Set Manual Backlight"):
+    g_ = [c for c in auto(al_)["conditions"] if gate_tpl(c)]
+    check(f"automation {al_}: has the backlight gate condition", (len(g_), gate_states(g_[0]["value_template"]) if g_ else None), (1, GATE_WANT))
+users = {}
+for kind, items in (("script", a["script"]), ("automation", {x["id"]: x for x in a["automation"]})):
+    for k, v in items.items():
+        d_ = yaml.safe_dump(v)
+        if "fresco.Pq" in d_ or "vendor.rtk" in d_:
+            users[f"{kind}.{k}"] = True
+check("only the set and read scripts run the Realtek helper (every other path reaches it through the set script and its gate)",
+      sorted(users), ["script.fresco_read_backlight", "script.fresco_set_picture_backlight"])
+check("start art reaches the backlight only through the set script",
+      ("fresco.Pq" in yaml.safe_dump(a["script"]["fresco_start_art"]), "script.fresco_set_picture_backlight" in yaml.safe_dump(a["script"]["fresco_start_art"])), (False, True))
+check("motion-on, off timer and resume conditions do not depend on the backlight switch or flag",
+      [n_ for n_ in ("Fresco - Motion On", "Fresco - Off After Stay-On Time", "Fresco - Resume Gallery On Power-On") if "backlight" in yaml.safe_dump(auto(n_)["conditions"]).lower()], [])
+check("start art does not read the backlight flag or switch",
+      [w for w in ("fresco_backlight_overridden", "fresco_backlight_control_disabled") if w in yaml.safe_dump(a["script"]["fresco_start_art"])], [])
+check("the on-TV command only runs inside the gated set script",
+      sum(1 for x in a["script"]["fresco_set_picture_backlight"]["sequence"] if x.get("action") == "androidtv.adb_command" and "app_process" in x["data"]["command"]), 1)
+check("dashboard has the switch next to the backlight controls", "input_boolean.fresco_backlight_control_disabled" in DASH_RAW, True)
+
+print("\n3s. Device settings: empty / unknown / unavailable helpers use the built-in defaults, edited ones win")
+DEVS = {"input_text.fresco_home_app_ids": "com.example.home", "input_text.fresco_gallery_package": "com.example.gal",
+        "input_text.fresco_input_app_id": "com.example.tvapp"}
+home_t = next(x for x in art_m["Screensaver"]["sequence"] if x.get("if") and "not (home | select" in x["if"][0]["value_template"]
+              and "'DreamActivity' not in r" not in x["if"][0]["value_template"])["if"][0]["value_template"]
+for v_ in ("", "unknown", "unavailable", "  "):
+    check(f"home ids {v_!r} -> built-in launcher ids (the Google TV launcher is home)",
+          render(home_t, {ADBE: RESP("com.google.android.apps.tv.launcherx/.home.HomeActivity"), "input_text.fresco_home_app_ids": State(v_)}, now), "False")
+check("home ids edited -> the new launcher is home, the old one is not",
+      (render(home_t, {ADBE: RESP("com.example.home/.Main"), "input_text.fresco_home_app_ids": State("com.example.home")}, now),
+       render(home_t, {ADBE: RESP("com.google.android.apps.tv.launcherx/.Main"), "input_text.fresco_home_app_ids": State("com.example.home")}, now)), ("False", "True"))
+for act_, want_ in (("com.example.gal/.ui.main.MainActivity", "gallery_page"), ("com.example.gal/.Other", "gallery_loading"), ("com.example.home/.Main", "home"),
+                    ("com.example.tvapp/.Main", "tv_input"), ("com.mk.tv.gallery/.ui.main.SplashActivity", "other"), ("com.realtek.tv/.MainActivity", "other")):
+    check(f"edited gallery / home / TV-app ids classify {act_}", render(screen_t, {ADBE: RESP(act_), **{k: State(v) for k, v in DEVS.items()}}, now), want_)
+check("Gallery launch command uses the helper when set",
+      render(a["script"]["fresco_debug_open_gallery"]["sequence"][-1]["data"]["command"], {"input_text.fresco_gallery_launch": State("com.example.gal/.Splash")}, now),
+      "am start -n com.example.gal/.Splash")
+check("wake and sleep commands use the helper when set",
+      [render(a["script"][k]["sequence"][-1]["data"]["command"], {h: State("echo x")}, now) for k, h in (("fresco_debug_wake", "input_text.fresco_wake_command"), ("fresco_debug_sleep", "input_text.fresco_sleep_command"))],
+      ["echo x", "echo x"])
+check("current input sensor follows the edited TV-app id",
+      (render(CUR["state"], {TV: State("on", {"app_id": "com.example.tvapp"}), DET: State("HDMI2"), "input_text.fresco_input_app_id": State("com.example.tvapp")}, now),
+       render(CUR["state"], {TV: State("on", {"app_id": "com.realtek.tv"}), DET: State("HDMI2"), "input_text.fresco_input_app_id": State("com.example.tvapp")}, now)), ("HDMI 2", "App"))
+check("read-input condition follows the edited TV-app id",
+      render(rti["conditions"][0]["value_template"], {TV: State("on", {"app_id": "com.example.tvapp"}), "input_text.fresco_input_app_id": State("com.example.tvapp")}, now), "True")
+DEVKEYS = ("fresco_home_app_ids", "fresco_gallery_package", "fresco_gallery_launch", "fresco_screensaver_package", "fresco_input_app_id",
+           "fresco_input_source_command", "fresco_wake_command", "fresco_sleep_command", "fresco_custom_launch_command")
+check("every device-setting helper is an input_text, max 255, no initial",
+      sorted((k, v["max"], "initial" in v) for k, v in a["input_text"].items() if k in DEVKEYS), sorted((k, 255, False) for k in DEVKEYS))
+
+print("\n3t. Custom art method (selectable, own launch command, art = an app id from the art list)")
+check("art method options: Gallery app stays first (default), then Screensaver, Custom app", a["input_select"]["fresco_art_method"]["options"], ["Gallery app", "Screensaver", "Custom app"])
+cu = art_m["Custom app"]["sequence"]
+check("custom: empty / unset / unknown launch command logs and stops before touching the TV",
+      ([x.get("action") for x in cu[0]["then"] if "action" in x], any("stop" in x for x in cu[0]["then"]),
+       [render(cu[0]["if"][0]["value_template"], {"input_text.fresco_custom_launch_command": State(v)} if v is not None else {}, now) for v in ("", "  ", "unknown", "unavailable", None, "monkey -p x 1")]),
+      (["logbook.log"], True, ["True", "True", "True", "True", "True", "False"]))
+cu_launch = next(x for x in cu[2]["then"] if x.get("action") == "androidtv.adb_command" and "custom_launch" in x["data"]["command"])
+check("custom: launches with the helper's command, continue_on_error",
+      (render(cu_launch["data"]["command"], {"input_text.fresco_custom_launch_command": State(" monkey -p com.example.art 1 ")}, now), cu_launch.get("continue_on_error")),
+      ("monkey -p com.example.art 1", True))
+check("custom: the launch is skipped when art already shows", (cu[2]["if"][0]["entity_id"], cu[2]["if"][0]["state"]), ("binary_sensor.fresco_showing_art", "off"))
+resume_if = cu[2]["then"][0]
+resume_t = resume_if["if"][0]["value_template"]
+for act_, tko, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", False, "False"), ("com.netflix.ninja/.Main", False, "True"),
+                        ("com.netflix.ninja/.Main", True, "False"), ("com.realtek.tv/.MainActivity", False, "True")):
+    check(f"custom resume style gives up away from home: {act_.split('/')[0]} takeover={tko}", render(resume_t, {ADBE: RESP(act_)}, now, takeover=tko), want)
+check("custom: resume-style give-up logs and stops", ([x.get("action") for x in resume_if["then"] if "action" in x], any("stop" in x for x in resume_if["then"])), (["logbook.log"], True))
+home_if = cu[2]["then"][1]
+for act_, tko, want in (("com.google.android.apps.tv.launcherx/.home.HomeActivity", True, "False"), ("com.netflix.ninja/.Main", True, "True"), ("com.netflix.ninja/.Main", False, "False")):
+    check(f"custom: HOME first only with takeover away from home: {act_.split('/')[0]} takeover={tko}", render(home_if["if"][0]["value_template"], {ADBE: RESP(act_)}, now, takeover=tko), want)
+check("custom: HOME is one ADB round trip", home_if["then"][0]["data"]["command"], "input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity")
+cu_wait = next(x for x in cu[2]["then"] if "wait_template" in x)
+check("custom: waits up to 20 s for the art app, then logs and stops", (cu_wait["timeout"], cu_wait["continue_on_timeout"],
+      [x.get("action") for x in cu[2]["then"][-1]["then"] if "action" in x], any("stop" in x for x in cu[2]["then"][-1]["then"])), ("00:00:20", True, ["logbook.log"], True))
+check("custom: ends by applying the backlight through the (gated) set script", (cu[-1]["action"], cu[-1]["data"]["mark"]), ("script.fresco_set_picture_backlight", True))
+check("custom: no key press other than HOME and no Realtek command", [w for w in ("keyevent 23", "keyevent 4;", "fresco.Pq") if w in yaml.safe_dump(cu)], [])
+rem_t = next(x["action"] for x in auto("Fresco - Remember Gallery At Shutdown")["actions"] if "input_boolean.turn_" in x["action"])
+for method_, app_, want in (("Custom app", "com.example.art", "input_boolean.turn_on"), ("Custom app", "com.netflix.ninja", "input_boolean.turn_off"),
+                            ("Gallery app", "com.example.art", "input_boolean.turn_off")):
+    st_ = {"input_select.fresco_art_method": State(method_), "input_text.fresco_art_app_ids": State("com.example.art,com.mk.tv.gallery")}
+    check(f"remember at shutdown: {method_}, app {app_}", render(rem_t, st_, now, trigger={"from_state": State("on", {"app_id": app_}), "to_state": State("off")}), want)
+
+print("\n3u. Generalisation guards: no owner-specific content, placeholders in one documented place, config tooling")
+import json, os, shutil, subprocess, tempfile
+
+SKIP_DIRS = {".git", ".venv", "tools", "results", ".claude", "build", "__pycache__", "node_modules"}
+TEXT_EXT = {".md", ".yaml", ".yml", ".ps1", ".py", ".json", ".txt", ".gitignore"}
+
+
+def repo_text_files():
+    for dp, dns, fns in os.walk(ROOT):
+        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        for fn in fns:
+            fp = Path(dp) / fn
+            if fp.suffix.lower() in TEXT_EXT or fn == ".gitignore":
+                yield fp
+
+
+REPO_FILES = list(repo_text_files())
+check("the scan sees the package, dashboard, validator, scripts and notes", sorted({f.name for f in REPO_FILES} & {"fresco_art.yaml", "dashboard_fresco.yaml", "validate_ha.py", "README.md", "Common.ps1", "send-wol.ps1"}),
+      ["Common.ps1", "README.md", "dashboard_fresco.yaml", "fresco_art.yaml", "send-wol.ps1", "validate_ha.py"])
+
+# ---- no IPv4 literals, no MAC addresses (documentation ranges and loopback are allowed)
+IPV4 = re.compile(r"(?<![0-9.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![0-9.]*[0-9])")
+DOC_NETS = (("192", "0", "2"), ("198", "51", "100"), ("203", "0", "113"))
+
+
+def ip_ok(m):
+    o = m.groups()
+    return o[:3] in DOC_NETS or m.group(0) in ("0.0.0.0", "127.0.0.1", "255.255.255.255") or any(int(x) > 255 for x in o)
+
+
+bad_ip = []
+bad_mac = []
+for f in REPO_FILES:
+    txt = f.read_text(encoding="utf-8", errors="replace")
+    for m in IPV4.finditer(txt):
+        if not ip_ok(m):
+            bad_ip.append((f.name, m.group(0)))
+    for m in re.finditer(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])", txt):
+        bad_mac.append((f.name, m.group(0)))
+check("no IPv4 literal anywhere (only documentation ranges 192.0.2.x, 198.51.100.x, 203.0.113.x and loopback)", bad_ip, [])
+check("no MAC address anywhere", bad_mac, [])
+
+# ---- no known personal strings (built from pieces so this file does not contain them)
+PERSONAL = ["s" + "leew" + "ok", "s" + "leew", "uber" + "active", "chicken" + "killer", "pixel_" + "9a", "pixel " + "9a", "n00" + "bs", "7c:01:" + "3e", "98:7a:" + "9b",
+            "192.168." + "0.", "family_" + "room", "sonoff_" + "snzb", "googletv" + "6032", "android_tv_" + "192", "mobile_app_" + "pixel"]
+hits = []
+for f in REPO_FILES:
+    low = f.read_text(encoding="utf-8", errors="replace").lower()
+    low = re.sub(r"github\.com/" + "s" + "leew" + r"ok/[\w.-]+", "", low)  # a link to the project's own repository is fine
+    for t in PERSONAL:
+        if t.lower() in low:
+            hits.append((f.name, t[:4] + "..."))
+check("no personal string (owner handle, domain, phone, SSID, MAC, room, entity ids) in any tracked-style text file", hits, [])
+
+# ---- placeholders: seven, documented once in the CONFIG block, no one is the start of another
+PH = {"motion": "binary_sensor.your_motion_sensor", "lux": "sensor.your_lux_sensor", "battery": "sensor.your_battery_sensor",
+      "tv_remote_player": "media_player.your_tv_remote_player", "tv_remote": "remote.your_tv_remote",
+      "tv_adb_player": "media_player.your_tv_adb_player", "notify": "notify.your_phone_notify"}
+check("seven placeholders", len(PH), 7)
+check("no placeholder is a substring of another (plain find and replace is safe)",
+      [(x, y) for x in PH.values() for y in PH.values() if x != y and x in y], [])
+head = ART_RAW.split("\n# How it decides:")[0]
+check("the CONFIG block at the top of the package documents every placeholder exactly once, as a line of its own",
+      {k: len(re.findall(rf"(?m)^#\s+{re.escape(v)}\s{{2,}}\S", head)) for k, v in PH.items()}, {k: 1 for k in PH})
+check("CONFIG block parts A, B and C are present", [x in head for x in ("# A. SEVEN ENTITY IDS", "# B. DEVICE SETTINGS", "# C. BACKLIGHT CONTROL")], [True] * 3)
+check("every placeholder is used in the package", {k: v in ART_RAW.split("# How it decides:", 1)[1] for k, v in PH.items()}, {k: True for k in PH})
+check("the dashboard uses only these placeholders for entities from outside the package",
+      sorted(set(re.findall(r"\b(?:binary_sensor|sensor|media_player|remote|notify)\.(?!fresco_)[a-z0-9_]+", DASH_RAW)) - set(PH.values())), [])
+SERVICE_OBJ = {"set_value", "set_datetime", "trigger", "send_command", "select_option"}
+ENT_RE = re.compile(r"\b(binary_sensor|sensor|media_player|remote|notify|input_boolean|input_number|input_text|input_select|input_datetime|script|automation|switch|light|weather|sun|person|device_tracker|zone)\.([a-z0-9_]+)")
+stray = {}
+for nm_, raw in (("package", ART_RAW), ("dashboard", DASH_RAW)):
+    for dom_, obj_ in ENT_RE.findall(raw):
+        full = f"{dom_}.{obj_}"
+        if obj_.startswith("fresco_") or full in PH.values() or obj_.startswith("turn_") or obj_ in SERVICE_OBJ:
+            continue
+        stray.setdefault(nm_, set()).add(full)
+check("no entity id from outside the package other than the seven placeholders (and service names) in the package or dashboard", {k: sorted(v) for k, v in stray.items()}, {})
+
+# ---- device specifics sit in helpers or are labelled, not scattered as bare literals in actions
+check("the Realtek helper class and jar are named only in the two backlight scripts",
+      sorted(k for k, v in a["script"].items() if "vendor.rtk" in yaml.safe_dump(v)), ["fresco_read_backlight", "fresco_set_picture_backlight"])
+check("no automation or template names a vendor package directly except through a fallback expression with its helper",
+      [x["id"] for x in a["automation"] if re.search(r"'com\.(mk|realtek)\.[a-z.]+'", yaml.safe_dump(x)) and "input_text.fresco_" not in yaml.safe_dump(x)], [])
+
+# ---- configured copies: the owner-style round trip with the tooling
+FAKE = {"motion": "binary_sensor.t_motion", "lux": "sensor.t_lux", "battery": "sensor.t_batt", "tv_remote_player": "media_player.t_tv",
+        "tv_remote": "remote.t_tv", "tv_adb_player": "media_player.t_tv_adb", "notify": "notify.t_phone"}
+swapped = ART_RAW
+for k, v in PH.items():
+    swapped = swapped.replace(v, FAKE[k])
+sw_doc = yaml.load(swapped, Loader=UniqueKeyLoader)
+check("with every placeholder replaced the package still parses and has the same item counts",
+      [(d, len(sw_doc[d])) for d in ("input_boolean", "input_text", "script", "automation", "template")], [(d, len(a[d])) for d in ("input_boolean", "input_text", "script", "automation", "template")])
+check("after replacement no placeholder remains and every fake id is used", ([v for v in PH.values() if v in swapped], [v for v in FAKE.values() if v not in swapped]), ([], []))
+ps = shutil.which("powershell.exe") or shutil.which("pwsh")
+if ps:
+    with tempfile.TemporaryDirectory() as td:
+        cfgp = Path(td) / "cfg.json"
+        cfgp.write_text(json.dumps(FAKE), encoding="utf-8")
+        outp = Path(td) / "out"
+        r_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(cfgp), "-OutDir", str(outp)],
+                            capture_output=True, text=True)
+        got_pkg = (outp / "packages" / "fresco_art.yaml").read_text(encoding="utf-8") if (outp / "packages" / "fresco_art.yaml").exists() else ""
+        dash_sw = DASH_RAW
+        for k, v in PH.items():
+            dash_sw = dash_sw.replace(v, FAKE[k])
+        got_dash = (outp / "dashboard_fresco.yaml").read_text(encoding="utf-8") if (outp / "dashboard_fresco.yaml").exists() else ""
+        check("Apply-FrescoConfig.ps1 (run offline into a temp folder) writes exactly the replaced package and dashboard", (r_.returncode, got_pkg == swapped, got_dash == dash_sw), (0, True, True))
+        bad_cfg = Path(td) / "bad.json"
+        bad_cfg.write_text(json.dumps({**FAKE, "motion": "Sensor.Bad Id"}), encoding="utf-8")
+        r2_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(bad_cfg), "-OutDir", str(Path(td) / "out2")],
+                             capture_output=True, text=True)
+        check("Apply-FrescoConfig.ps1 refuses a malformed entity id", (r2_.returncode != 0, (Path(td) / "out2").exists()), (True, False))
+else:
+    print("  [skip] no PowerShell found: Apply-FrescoConfig.ps1 not exercised")
+check("example config has all seven keys", sorted(json.loads((ROOT / "fresco_config.example.json").read_text(encoding="utf-8"))), sorted(PH))
+gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+check("your own config and the build output are git-ignored", ("fresco_config.json" in gi.split(), "build/" in gi.split()), (True, True))
+check("scripts take the TV address as a parameter: every script that talks to a TV has a mandatory -TvIp or -Ip",
+      sorted(f.name for f in (ROOT / "scripts").glob("*.ps1")
+             if f.name not in ("Common.ps1", "Apply-FrescoConfig.ps1", "send-wol.ps1", "Pair-Fresco.ps1")
+             and not re.search(r"Mandatory\)\]\[string\]\$(TvIp|Ip)\b", f.read_text(encoding="utf-8"))), [])
+check("send-wol and pair scripts have no built-in address (send-wol: mandatory MAC; pair: mandatory pairing address)",
+      (bool(re.search(r"Mandatory\)\]\[string\]\$Mac", (ROOT / "scripts" / "send-wol.ps1").read_text(encoding="utf-8"))),
+       bool(re.search(r"Mandatory\)\]\[string\]\$PairAddress", (ROOT / "scripts" / "Pair-Fresco.ps1").read_text(encoding="utf-8")))), (True, True))
+
+print("\n3v. docs/CONFIG-POINTS.md lists every config point")
+CP = (ROOT / "docs" / "CONFIG-POINTS.md").read_text(encoding="utf-8")
+check("lists the seven placeholders", [v for v in PH.values() if f"`{v}`" not in CP], [])
+check("lists every device-setting helper", [k for k in DEVKEYS + ("fresco_art_app_ids",) if f"input_text.{k}" not in CP], [])
+check("lists the backlight switch, the art method select, the master switch and both defaults scripts",
+      [w for w in ("input_boolean.fresco_backlight_control_disabled", "input_select.fresco_art_method", "input_boolean.fresco_automation_enabled",
+                   "script.fresco_load_defaults", "script.fresco_load_device_defaults") if w not in CP], [])
+check("lists every script under scripts/ that takes a parameter",
+      [f.name for f in (ROOT / "scripts").glob("*.ps1") if f.name != "Common.ps1" and f.name not in CP], [])
+check("the documented defaults match the defaults script (device helpers)",
+      [(k, v) for k, v in {s_["target"]["entity_id"].split(".")[1]: s_["data"]["value"] for s_ in a["script"]["fresco_load_device_defaults"]["sequence"]}.items() if f"`{v}`" not in CP], [])
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

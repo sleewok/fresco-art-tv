@@ -1,0 +1,88 @@
+# Config points
+
+Every place a new user edits or checks. Facts only; install and usage guides are separate. "Default" means what the package does if you change nothing. Everything not listed here is the same for every install.
+
+Requirements: Home Assistant 2024.10 or newer (`triggers:` / `actions:` syntax, `last_reported`); the **Android TV Remote** integration and the **Android Debug Bridge** integration (port 5555, screencap off) for the same TV; a motion (or occupancy) sensor. A light sensor, a battery sensor and a phone notify action are optional.
+
+## 1. Seven entity ids (find and replace, two files)
+
+Home Assistant cannot take an entity id from a setting inside a trigger, so `homeassistant/packages/fresco_art.yaml` and `homeassistant/dashboard_fresco.yaml` contain seven placeholder ids. Replace every occurrence of each, in both files, either by hand (find and replace) or with `scripts/Apply-FrescoConfig.ps1` (reads `fresco_config.json`, writes `build/packages/fresco_art.yaml` and `build/dashboard_fresco.yaml`, changes nothing else; copy `fresco_config.example.json` to start). No placeholder is the start of another, so plain find and replace is safe. The same list is in the CONFIG block at the top of the package.
+
+| Placeholder | What it is | Where to find the value | If missing |
+| --- | --- | --- | --- |
+| `binary_sensor.your_motion_sensor` | Motion or occupancy sensor, `on` = motion | Settings > Devices & services > Entities, filter `binary_sensor` | Required: nothing wakes the TV |
+| `sensor.your_lux_sensor` | Light level in lux | Entities, filter `sensor`, device class illuminance | Optional: the backlight stays at the normal level; the health check ignores it |
+| `sensor.your_battery_sensor` | Battery % of the same device | Entities, filter `sensor`, device class battery | Optional: battery alerts never fire |
+| `media_player.your_tv_remote_player` | The Android TV Remote integration's media player for the TV. State `on`/`off`, attribute `app_id` | Settings > Devices & services > Android TV Remote > the device > its media player | Required |
+| `remote.your_tv_remote` | The same integration's remote entity (used only by the Debug tab's HOME and BACK buttons) | same device page | Only those two debug buttons fail |
+| `media_player.your_tv_adb_player` | The Android Debug Bridge integration's media player for the same TV (runs every shell command) | Settings > Devices & services > Android Debug Bridge > the device | Required |
+| `notify.your_phone_notify` | A notify action for your phone | Developer tools > Actions, search `notify.` (the HA Companion app creates `notify.mobile_app_<phone>`) | Optional: only the phone push fails; the persistent notification still appears |
+
+Not used on purpose: a Cast media player for the TV (on the TV this was built on it reads `off` while an app plays).
+
+## 2. Device settings (helpers, edited on the dashboard)
+
+Status tab, group "Device settings". All are `input_text` helpers with no `initial:`. An **empty** helper (or `unknown` / `unavailable`) uses the default below, so the onn Fresco needs nothing set. `script.fresco_load_device_defaults` writes the defaults into them (it touches nothing else); `script.fresco_load_defaults` calls it. To find a package id: the Remote media player's `app_id` attribute in Developer tools > States while the app is in front, or `scripts/Find-GalleryPackage.ps1 -TvIp <TV_IP>`.
+
+| Helper | Meaning | Default |
+| --- | --- | --- |
+| `input_text.fresco_home_app_ids` | `app_id` values of the TV's home screen / launcher, comma separated | `com.google.android.apps.tv.launcherx,com.google.android.tvlauncher` |
+| `input_text.fresco_art_app_ids` | `app_id` values that count as "art is showing" (also what the off timer and resume use). Empty means nothing counts as art, so fill it | set by `fresco_load_defaults`: `com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui` |
+| `input_text.fresco_gallery_package` | Package of the Gallery art app ("Gallery app" method) | `com.mk.tv.gallery` |
+| `input_text.fresco_gallery_launch` | `package/activity` started to open it | `com.mk.tv.gallery/.ui.main.SplashActivity` |
+| `input_text.fresco_screensaver_package` | `app_id` the TV reports while its screensaver runs (used to remember art at shutdown) | `com.google.android.apps.tv.dreamx` |
+| `input_text.fresco_input_app_id` | `app_id` reported while an HDMI / AV input is in front | `com.realtek.tv` |
+| `input_text.fresco_input_source_command` | ADB shell command that prints the current input (`HDMI1`, `HDMI2`, `HDMI3`, `AV` ...) | `settings get global current_source` |
+| `input_text.fresco_wake_command` | ADB shell command that wakes the TV | `input keyevent 224` |
+| `input_text.fresco_sleep_command` | ADB shell command that puts the TV to sleep (the off timer, Debug "Sleep TV") | `input keyevent 223` |
+| `input_text.fresco_custom_launch_command` | ADB shell command that opens your art app, "Custom app" method only | none (the method logs "no launch command" and stops) |
+
+## 3. Art method
+
+`input_select.fresco_art_method` ("Fresco art app" on the Control tab). Options, in this order (the first is the default for a new helper):
+- **Gallery app**: onn Fresco's Gallery. Uses the Gallery package and launch component above; the activity names inside it (`ImagePlayActivity`, `ArtistGalleryActivity`, `.ui.main.MainActivity`) and the Enter key sequence are fixed in the package. Only meaningful on a TV with that app.
+- **Screensaver**: HOME, then BACK one press at a time until `DreamActivity` is in front (verified on the TV this was built on). Needs the home screen ids and art ids to match your TV.
+- **Custom app**: runs `fresco_custom_launch_command`, then waits up to 20 s for the Remote entity to report an `app_id` in `fresco_art_app_ids`. Not run on a real TV yet.
+
+## 4. Backlight control (Realtek TVs only)
+
+- Switch `input_boolean.fresco_backlight_control_disabled` ("Backlight control DISABLED", top of the Light and backlight tab). **Off (default) = backlight control on**, as built. **On** = the TV's backlight is never read or set (set, apply, restore, manual slider and read all stop at a gate); everything else runs unchanged.
+- It needs the Realtek vendor service: `scripts/Test-BacklightSupport.ps1 -TvIp <TV_IP>` does a read-only check (the framework jar and the `vendor.rtk.tv.IAidlRtkTvService` service exist).
+- The helper program (`scripts/pq_helper/build_pq_dex.py`, embedded in the package, installs itself at `/data/local/tmp/fresco_pq.jar`) is Realtek-specific. Nothing needs pushing by hand.
+
+## 5. Settings loaded by `script.fresco_load_defaults`
+
+Run once after installing; running it again overwrites your edits. It never switches the master switch on and does not touch the backlight-control switch. Edited on the dashboard afterwards.
+
+| Setting | Default |
+| --- | --- |
+| Quiet window 1 | on, 23:00 to 07:00 (may wrap midnight) |
+| Quiet window 2 | off, 13:00 to 15:00 |
+| `input_number.fresco_stay_on` (minutes after the sensor clears) | 15 |
+| `input_number.fresco_lux_low` / `fresco_lux_high` | 10 / 500 lx. Depend on where the sensor sits: read the smoothed light on a dim and a bright day, then set them |
+| `input_number.fresco_backlight_min` / `fresco_backlight_max` | 0 / 100 |
+| `input_number.fresco_normal_backlight` (outside art, and when the light sensor is unavailable) | 70 |
+| Resume Gallery switch | on |
+| Takeover switches (motion may take over a TV already on that input) | HDMI 1, 2, 3: off; AV / Live TV: on; an app: off |
+| Sensor alerts | on; battery low 20 %, critical 10 %, silent after 6 h |
+
+The master switch `input_boolean.fresco_automation_enabled` starts off and is switched on by you.
+
+## 6. Scripts (PC side, PowerShell, TV address always a parameter)
+
+| Script | Parameters |
+| --- | --- |
+| `Get-FrescoInfo.ps1`, `Find-GalleryPackage.ps1`, `Test-FrescoBrightness.ps1`, `Test-BacklightSupport.ps1` | `-TvIp <TV_IP>` (required), `-Port` (default 5555) |
+| `Pair-Fresco.ps1` | `-PairAddress <TV_IP>:<pairing-port>`, `-Code <6 digits>` (both required) |
+| `Apply-FrescoConfig.ps1` | `-ConfigPath` (default `fresco_config.json`), `-OutDir` (default `build`) |
+| `measure-wake.ps1`, `send-wol.ps1`, `standby-probe.ps1` | research tools: `-Ip` / `-Mac` / `-Bcast` / `-Out` are required where they apply; no built-in addresses |
+
+`scripts/Common.ps1` looks for `adb.exe` in `tools/platform-tools/` (git-ignored; download Google's platform-tools and extract there) and checks its Google signature.
+
+## 7. TV-side facts, not editable in this repo
+
+- The TV's Energy mode must stay awake for ADB and the Remote after the sleep key (on the TV this was built on: Settings > Device Preferences > Power & Energy > Energy mode > Increased). Other TVs: check that ADB (5555) and the Remote (6466) still answer a few minutes after the sleep command. Details of the measurement are in POWER-NOTES.md.
+- ADB integration options on that TV: screencap off; its own turn_on / turn_off are not used by the package (the package sends the wake and sleep commands above).
+- Android keycodes used as built-in fallbacks: 3 HOME, 4 BACK, 23 DPAD_CENTER, 223 SLEEP, 224 WAKEUP.
+- `adb` over the network must be enabled on the TV (Developer options; `adb tcpip 5555` once on TVs that only offer Wireless debugging).
+- Time zone and language come from Home Assistant; the package has no time zone or locale setting.

@@ -3,7 +3,12 @@
 # To apply: Settings > Dashboards > "Fresco art TV" > open it > pencil (Edit) > three dots >
 # Raw configuration editor, replace everything with this file, Save. (Or over the websocket:
 # {type: 'lovelace/config/save', url_path: 'fresco-art', config: <this file as JSON>}.)
-# Entities come from packages/fresco_art.yaml, the Sonoff SNZB-03PR2 and media_player.family_room.
+# Entities come from packages/fresco_art.yaml plus your own motion, light and battery sensors
+# and the TV's Remote media player. This file carries the same placeholder ids as the package
+# (binary_sensor.your_motion_sensor, sensor.your_lux_sensor, sensor.your_battery_sensor,
+# media_player.your_tv_remote_player): replace them with yours, as in the package's CONFIG block
+# (or use scripts/Apply-FrescoConfig.ps1). To adapt the layout, delete a card; every fresco_
+# entity it names is created by the package.
 # Sensor health (sensor.fresco_health_status) shows on Control and Status; the alert switch and
 # thresholds are on Status ("Sensor alerts"); the test-alert button is on Debug.
 # Built-in cards only. Sections views wrap to one column on a phone, so the first section
@@ -83,7 +88,7 @@ views:
             heading_style: title
             icon: mdi:eye-outline
           - type: tile
-            entity: media_player.family_room
+            entity: media_player.your_tv_remote_player
             name: TV
             icon: mdi:television
             state_content:
@@ -98,7 +103,7 @@ views:
             icon: mdi:palette
             vertical: false
           - type: tile
-            entity: binary_sensor.sonoff_snzb_03pr2
+            entity: binary_sensor.your_motion_sensor
             name: Motion
             icon: mdi:motion-sensor
             vertical: false
@@ -138,7 +143,7 @@ views:
             heading_style: title
             icon: mdi:weather-sunny
           - type: gauge
-            entity: sensor.sonoff_snzb_03pr2_illuminance
+            entity: sensor.your_lux_sensor
             name: Room light
             min: 0
             max: 1000
@@ -244,6 +249,16 @@ views:
             heading_style: title
             icon: mdi:brightness-percent
           - type: tile
+            entity: input_boolean.fresco_backlight_control_disabled
+            name: Backlight control DISABLED (turn on if this is not a Realtek TV)
+            icon: mdi:brightness-auto
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
             entity: input_number.fresco_manual_backlight
             name: Backlight now (sets the TV at once)
             icon: mdi:brightness-percent
@@ -312,7 +327,7 @@ views:
             title: Room light
             hours_to_show: 24
             entities:
-              - entity: sensor.sonoff_snzb_03pr2_illuminance
+              - entity: sensor.your_lux_sensor
                 name: Room light
               - entity: sensor.fresco_lux_smoothed
                 name: Smoothed
@@ -328,9 +343,9 @@ views:
             title: Motion and TV
             hours_to_show: 24
             entities:
-              - entity: binary_sensor.sonoff_snzb_03pr2
+              - entity: binary_sensor.your_motion_sensor
                 name: Motion
-              - entity: media_player.family_room
+              - entity: media_player.your_tv_remote_player
                 name: TV
               - entity: binary_sensor.fresco_showing_art
                 name: Art showing
@@ -404,7 +419,7 @@ views:
             grid_options:
               columns: full
           - type: tile
-            entity: binary_sensor.sonoff_snzb_03pr2
+            entity: binary_sensor.your_motion_sensor
             name: Motion
             icon: mdi:motion-sensor
             vertical: false
@@ -430,7 +445,7 @@ views:
             show_header_toggle: false
             entities:
               - type: simple-entity
-                entity: media_player.family_room
+                entity: media_player.your_tv_remote_player
                 name: TV
               - entity: sensor.fresco_current_input
                 name: TV input
@@ -440,7 +455,7 @@ views:
                 name: Motion may take this input over
               - entity: binary_sensor.fresco_showing_art
                 name: Art showing
-              - entity: binary_sensor.sonoff_snzb_03pr2
+              - entity: binary_sensor.your_motion_sensor
                 name: Motion
               - entity: binary_sensor.fresco_auto_on_allowed_now
                 name: Motion may turn TV on
@@ -448,7 +463,7 @@ views:
                 entity: input_number.fresco_stay_on
                 name: Stays on after room clears (min)
               - type: divider
-              - entity: sensor.sonoff_snzb_03pr2_illuminance
+              - entity: sensor.your_lux_sensor
                 name: Room light
               - entity: sensor.fresco_lux_smoothed
                 name: Room light, smoothed
@@ -464,7 +479,7 @@ views:
                 name: Gallery was running at last shutdown
               - entity: sensor.fresco_health_status
                 name: Sensor health
-              - entity: sensor.sonoff_snzb_03pr2_battery
+              - entity: sensor.your_battery_sensor
                 name: Sensor battery
               - type: attribute
                 entity: sensor.fresco_health_status
@@ -483,9 +498,9 @@ views:
             title: Motion, TV and art
             hours_to_show: 48
             entities:
-              - entity: binary_sensor.sonoff_snzb_03pr2
+              - entity: binary_sensor.your_motion_sensor
                 name: Motion
-              - entity: media_player.family_room
+              - entity: media_player.your_tv_remote_player
                 name: TV
               - entity: binary_sensor.fresco_showing_art
                 name: Art showing
@@ -495,7 +510,7 @@ views:
             title: Light and backlight
             hours_to_show: 48
             entities:
-              - entity: sensor.sonoff_snzb_03pr2_illuminance
+              - entity: sensor.your_lux_sensor
                 name: Room light
               - entity: sensor.fresco_backlight_level
                 name: Target backlight
@@ -508,7 +523,7 @@ views:
             icon: mdi:bell-ring-outline
           - type: markdown
             content: >-
-              You get a notification here and on your phone when the Sonoff sensor is
+              You get a notification here and on your phone when the motion sensor is
               offline for 10 minutes, silent for longer than the hours below, or its
               battery is low. One alert per problem, a reminder at most once a day, and a
               short message when it is back. Switching alerts off does not stop the TV
@@ -535,6 +550,44 @@ views:
               - entity: input_number.fresco_health_silent_hours
                 name: Silent after (hours)
                 icon: mdi:timer-sand
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Device settings
+            heading_style: title
+            icon: mdi:television-cog
+          - type: markdown
+            content: >-
+              For a TV that is not the onn Fresco. An empty box means the built-in default
+              named in its label, so nothing needs setting on the Fresco. Change a box only
+              when this TV differs: its home screen app ids, the TV-input app id and read
+              command, the wake and sleep commands (ADB shell), and the Gallery app package
+              and launch component. Package ids come from the Find-GalleryPackage script or
+              Developer tools > States > the Remote media player's app_id.
+          - type: entities
+            show_header_toggle: false
+            entities:
+              - entity: input_text.fresco_home_app_ids
+                name: Home screen app ids
+              - entity: input_text.fresco_input_app_id
+                name: TV-input app id (HDMI / AV)
+              - entity: input_text.fresco_input_source_command
+                name: Read current input (ADB)
+              - entity: input_text.fresco_wake_command
+                name: Wake command (ADB)
+              - entity: input_text.fresco_sleep_command
+                name: Sleep command (ADB)
+              - entity: input_text.fresco_gallery_package
+                name: Gallery app package
+              - entity: input_text.fresco_gallery_launch
+                name: Gallery launch component
+              - entity: input_text.fresco_screensaver_package
+                name: Screensaver package
+              - entity: input_text.fresco_art_app_ids
+                name: Art app ids (comma separated)
+              - entity: input_text.fresco_custom_launch_command
+                name: Custom art app launch command (ADB)
 
       - type: grid
         column_span: 3
@@ -660,10 +713,10 @@ views:
             show_header_toggle: false
             entities:
               - type: simple-entity
-                entity: media_player.family_room
+                entity: media_player.your_tv_remote_player
                 name: TV
               - type: attribute
-                entity: media_player.family_room
+                entity: media_player.your_tv_remote_player
                 attribute: app_id
                 name: TV app_id
               - entity: sensor.fresco_current_input
@@ -676,9 +729,9 @@ views:
                 entity: sensor.fresco_current_input
                 attribute: source
                 name: Last current_source read from the TV
-              - entity: binary_sensor.sonoff_snzb_03pr2
+              - entity: binary_sensor.your_motion_sensor
                 name: Motion
-              - entity: sensor.sonoff_snzb_03pr2_illuminance
+              - entity: sensor.your_lux_sensor
                 name: Room light
               - entity: sensor.fresco_lux_smoothed
                 name: Room light, smoothed
@@ -984,7 +1037,7 @@ views:
               skips the conditions and runs the actions.
           - type: markdown
             content: >-
-              **Motion on.** Normally runs when the Sonoff sensor reports motion. Needs: master
+              **Motion on.** Normally runs when the motion sensor reports motion. Needs: master
               switch on, not inside a quiet window, and either the TV really off or the TV already
               on an HDMI / AV input or app whose "motion may take over" switch is on. From
               off it wakes the TV (Android TV Remote power-on plus ADB WAKEUP, a second
@@ -1472,9 +1525,9 @@ views:
                 - automation.fresco_remember_gallery_at_shutdown
                 - automation.fresco_resume_gallery_on_power_on
                 - automation.fresco_read_tv_input
-                - media_player.family_room
+                - media_player.your_tv_remote_player
                 - sensor.fresco_current_input
-                - binary_sensor.sonoff_snzb_03pr2
+                - binary_sensor.your_motion_sensor
                 - binary_sensor.fresco_showing_art
                 - binary_sensor.fresco_auto_on_allowed_now
                 - input_boolean.fresco_backlight_overridden
@@ -1498,7 +1551,7 @@ views:
             content: |-
               **The normal flow**
 
-              1. **Motion.** The Sonoff sensor reports motion (it waits 60 s of quiet before it reports clear).
+              1. **Motion.** The motion sensor reports motion (it waits its own quiet delay before it reports clear).
               2. **Motion on** (master switch on, outside the quiet windows): TV off, wakes it and waits for it; TV already on an HDMI / AV input or app, only if that input's takeover switch is on. Then it runs **Start art** with takeover (HOME first when something else is in front).
               3. **Start art** opens the art in the chosen app: Gallery's slideshow (asking the TV which screen is in front before each step), or the screensaver (HOME, then BACK until it shows). If it cannot get there it writes why to the logbook. Then it applies the lux-driven backlight.
               4. **The backlight follows the room light.** Smoothed lux gives "Target backlight" (a log curve between lux low and lux high, in steps of 5). When it changes, **Apply lux-driven backlight** waits 10 s and sets the TV, but only while art is in front.

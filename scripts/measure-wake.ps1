@@ -1,7 +1,9 @@
 # Sends a wake packet at a chosen time and logs, at ~250 ms resolution, when the TV answers ping and each port.
 # -Method wol (UDP magic packet, broadcast then unicast) or tcp (connect to 8008, 8010 and 6465).
-param([string]$StartAt = '', [ValidateSet('wol', 'tcp')][string]$Method = 'wol', [int]$Watch = 90,
-      [string]$Mac = '7c:01:3e:a8:a5:3e', [string]$Ip = '192.168.0.133', [string]$Bcast = '192.168.0.255', [int]$AfterLossSec = 0)
+# -Ip is the TV's address. For -Method wol also give -Mac (the TV's Wi-Fi or Ethernet MAC) and -Bcast (your subnet's broadcast address). Nothing is assumed.
+param([Parameter(Mandatory)][string]$Ip, [string]$StartAt = '', [ValidateSet('wol', 'tcp')][string]$Method = 'wol', [int]$Watch = 90,
+      [string]$Mac = '', [string]$Bcast = '', [int]$AfterLossSec = 0)
+if ($Method -eq 'wol' -and (-not $Mac -or -not $Bcast)) { throw 'Method wol needs -Mac and -Bcast (no defaults are built in).' }
 if ($AfterLossSec -gt 0) {
     $ping0 = New-Object System.Net.NetworkInformation.Ping; $lossSince = $null
     while ($true) {
