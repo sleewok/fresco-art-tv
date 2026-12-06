@@ -30,6 +30,8 @@ Home Assistant (HA) is the only hub.
 | Lux backlight and quiet windows | **Replaced the six-block schedule and sky tiers (2026-12-06).** Backlight = log-scale curve of the smoothed room lux between lux low and lux high; two quiet windows only block motion-on. Offline checks pass; deployed and live-tested for the numbers (not yet watched on a real art evening). Lux thresholds are guesses until the sensor is placed. |
 | Dashboard | **Hand-written, five tabs** (sections view, built-in cards) in the sidebar dashboard "Fresco art TV" (`/fresco-art`): Control, Light and backlight, Quiet windows, Status, Debug. Debug (added 2026-12-06) is for manual tests: a button, a short description and live state for every script, automation and basic TV action, plus a logbook; risky buttons ask first. Load defaults sits at the bottom of Status behind a confirmation. `homeassistant/dashboard_fresco.yaml` is the full definition of the live dashboard. |
 | Sensor health alerts | **Added 2026-12-06.** The Sonoff sensor feeds both the TV wake and the backlight, so a dead sensor fails silently. `sensor.fresco_health_status` (OK / Offline / Silent / Battery low / Battery critical) drives two automations that send a persistent notification and a push to the phone (`notify.mobile_app_pixel_9a`): offline = light or motion entity unavailable for 10 min; silent = nothing reported for 6 h (editable); battery below 20 % (and a stronger alert below 10 %). One alert per problem, a reminder at most every 24 h, one short "sensor is back" message. Silence them with `input_boolean.fresco_health_alerts_enabled` (Status tab); they never touch the TV and ignore the master switch. The Debug tab has a Send TEST alert button. The delivery path (push) was not exercised on purpose; the offline logic is covered by `tests/validate_ha.py`, a real outage was not simulated. |
+| Input handling (HDMI, AV, apps) | **Added 2026-12-06.** `sensor.fresco_current_input` + five per-input switches (`input_boolean.fresco_takeover_*`) decide whether motion may take over a TV that is already on an input. Detection verified live on this TV (Remote app_id `com.realtek.tv` plus ADB `current_source`); the full path HDMI 3 to HOME to the screensaver was run once from HA (about 18 s). The Gallery method's new HOME-from-HDMI and ADB Enter steps are **not yet run live**. See CHANGES.md row 26. |
+| Audit | **Done 2026-12-06** (section "Audit" below, CHANGES.md row 27). |
 | Offline checks (`tests/validate_ha.py`) | **All pass.** |
 
 ## What is installed in Home Assistant
@@ -48,6 +50,7 @@ Home Assistant (HA) is the only hub.
 | Light (lux) | `sensor.sonoff_snzb_03pr2_illuminance`, smoothed into `sensor.fresco_lux_smoothed`, then `sensor.fresco_backlight_level` |
 | Quiet windows | `input_boolean.fresco_quiet{1,2}_enabled`, `input_datetime.fresco_quiet{1,2}_start` / `_end`, giving `binary_sensor.fresco_auto_on_allowed_now` |
 | Stay on | `input_number.fresco_stay_on` |
+| TV input | `sensor.fresco_current_input` (state: Off / Home / Art / HDMI 1-3 / AV / Live TV / Unknown input / App; attribute `takeover`), switches `input_boolean.fresco_takeover_hdmi1` / `_hdmi2` / `_hdmi3` / `_other_input` / `_apps`, internal `input_text.fresco_input_source`, `script.fresco_detect_input`, `automation.fresco_read_tv_input` |
 | Sensor health | `sensor.fresco_health_status`, `binary_sensor.fresco_health_ok`; thresholds `input_number.fresco_health_battery_low` / `_battery_critical` / `_silent_hours`; switch `input_boolean.fresco_health_alerts_enabled`; internal sent times `input_number.fresco_health_*_sent`; scripts `fresco_health_notify`, `fresco_debug_health_test`; automations `fresco_health_alert`, `fresco_health_recover` |
 | Curve settings | `input_number.fresco_lux_low`, `fresco_lux_high`, `fresco_backlight_min`, `fresco_backlight_max`, `fresco_normal_backlight` |
 | TV on/off and foreground app | `media_player.family_room` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
@@ -126,11 +129,50 @@ Home Assistant (HA) is the only hub.
 
   Revisit after the supervised check if it gets in the way.
 
+## Audit (2026-12-06)
+
+Scope: every script, automation, template sensor, helper and dashboard card in the package, checked for errors and unavailable states, reload and restart behaviour, races, fixed sleeps and duplicate ADB calls, silent failures, `mode:` and `max_exceeded`, and trigger timing. The offline suite covers each fix.
+
+**Fixed**
+
+| # | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| 1 | High | Start art with the Screensaver method and takeover did nothing (no log) when any app other than the home screen or Gallery was in front, so a TV woken into an app showed no art | HOME first when takeover is on and the home screen is not in front; also from an HDMI / AV input (verified live) |
+| 2 | High | Start art, motion-on and resume could end without art and without a trace | A logbook line at every way out: ADB unavailable, home screen not in front, three BACKs did not start the screensaver, no slideshow, TV did not wake, resume skipped (another app or input), input left alone. They show on the Debug tab |
+| 3 | Medium | Motion-on tried to wake the TV once, waited 45 s, then went on to start art whether or not the TV was up | A second wake after 20 s; still down at 45 s: log and stop |
+| 4 | Medium | A fixed 8 s sleep after the TV reported "on" | Wait until the Remote reports an app (up to 15 s), then 3 s |
+| 5 | Medium | The backlight script set the "at an art level" flag whatever the helper answered, so a failed restore could clear it while the TV stayed at the art level | The helper's reply (it prints the level) is checked; the flag never goes off on a failure; a failure is logged |
+| 6 | Medium | The lux-apply automation fired when `sensor.fresco_backlight_level` went unavailable (a template reload did it twice, seen live), and an unavailable level was applied as 100 | The trigger ignores a change to unavailable / unknown; the fallback is 70 |
+| 7 | Low | The lux-apply automation asked the TV (ADB) about the screen on every 5-point change even with the TV off | Skipped while the TV is not on |
+| 8 | Low | Duplicate ADB calls in start art: HOME, a 3 s sleep and a separate re-read; a second art check just before the backlight | One round trip for HOME, wait and re-read; the backlight is set directly after the slideshow was confirmed |
+| 9 | Low | Enter in Gallery went through the Remote entity, which is often unavailable when the TV is in standby | Sent over ADB (key 23, same key). Not yet run live |
+| 10 | Low | The off timer's template raised if the motion entity was missing | A missing entity counts as "old" |
+| 11 | Info | Resume gave up silently over another app | Logbook line (see 2) |
+
+**Reviewed, left alone**
+- **Backlight set script's 3 s trailing delay.** It holds start art for 3 s per set. It spaces queued runs (verified earlier), so kept.
+- **Lux smoothing every minute.** The sensor rewrites each minute, but nothing downstream fires unless the 5-point level changes, and the apply is debounced 10 s (`restart`). No change.
+- **Modes.** start art, restore, read backlight, detect input, motion-on and resume are `single` (`max_exceeded: silent`: a second run while one is going is dropped on purpose); set backlight is `queued` (5), apply `queued` (3), manual backlight `restart` (debounce), health `queued`. Checked against each script's job.
+- **Gates inside blocks.** No condition inside `if` or `choose` is meant to stop a whole script; the new early exits use `stop`.
+- **Motion on the home screen.** Motion with the TV on the home screen does not start art (someone may be browsing). A failed start leaves it there until the off timer turns the TV off.
+- **Off timer on an HDMI / AV input.** Only art or the home screen is eligible, so the timer never turns off a TV sitting on an input. Kept: switching a TV off under someone's film is worse than leaving a blank input on.
+- **Resume on an HDMI / AV input.** A power-on that lands on an input is not resumed ("never over something someone chose"). Kept; it now logs.
+- **Health automations.** The status template guards missing and unavailable entities; the sweeps are cheap. No change.
+- **Not the package's doing, in the HA system log:** ADB timeouts ("Reading from 192.168.0.133:5555 timed out (9.0 seconds)", hundreds, mostly when the TV sleeps, from the ADB integration's own polling), and "Configuring the template integration under the sensor platform key is not supported" on every template reload (a `platform: template` entry elsewhere in the HA configuration).
+
+## Input detection notes (2026-12-06, this TV)
+- Inputs (`dumpsys tv_input`): HDMI 1-3 (hardware ids ...488 / ...744 / ...000), AV, antenna (ATSC). Nothing is plugged into HDMI 1-3 or AV right now.
+- In front on any of them: `com.realtek.tv/.MainActivity`. The Remote entity's `app_id` becomes `com.realtek.tv` within a second. The ADB entity's `app_id` reads `Window}` and `hdmi_input` stays None, so it is not used.
+- `settings get global current_source` reads HDMI1 / HDMI2 / HDMI3 / AV and keeps the last value after leaving the input (it read HDMI2 with YouTube in front). `com.realtek.tv_current_input_id` is the same data as a full input id.
+- Switching, tried briefly over adb: `input keyevent 243/244/245` (HDMI 1/2/3) and 247 (AV) switch input; HOME (3) from an input reaches the launcher; key 170 (TV) from the home screen did nothing. Not tried: tuning the antenna (its `current_source` name is unknown, so it falls under "AV / Live TV").
+
 ## Risks and unknowns
 - **The TV's 60-minute sleep timer** may switch art off in an occupied room. Continuous presence doesn't re-trigger motion-on (Phase 3 item).
 - **Wake from overnight deep standby** is unverified until the first morning (Phase 3 item).
 - **The Gallery key sequence assumes the menu order** Playback Modes, Frame, Backlight. A Gallery update could change it. The slideshow check limits the damage to the slideshow's own menu.
 - **The lux thresholds are guesses** until the sensor is placed and read on a bright and a dim day. A sensor in a dim spot would keep the backlight low all day.
+
+- **Input handling, not yet run live:** the Gallery method from an HDMI input (HOME, launch, Enter over ADB) and the "left alone" path with a real motion event. The Screensaver method from HDMI 3 was run once. The antenna input's `current_source` name is unknown.
 
 ## Maintenance
 - Everything is hand-written: the package and `homeassistant/dashboard_fresco.yaml`. `homeassistant/dashboard_fresco.yaml` is the full `views:` config of the live dashboard at `/fresco-art`; when it changes, apply it: Edit > three dots > Raw configuration editor (paste, save), or over the websocket with `lovelace/config/save` and `url_path: fresco-art`. Keep the two the same.

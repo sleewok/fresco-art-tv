@@ -156,6 +156,80 @@ views:
             grid_options:
               columns: full
 
+      - type: grid
+        cards:
+          - type: heading
+            heading: What motion may take over
+            heading_style: title
+            icon: mdi:video-input-hdmi
+          - type: markdown
+            content: >-
+              When the TV is **already on** an input or app and someone walks in, may
+              motion switch to the home screen and start art? **On** = yes. **Off** = leave
+              it alone, so what you are watching is never interrupted. A TV that motion
+              wakes from **off** always gets art, whatever input it wakes into. Turn an
+              HDMI input off when a console or box on it is in use.
+          - type: tile
+            entity: sensor.fresco_current_input
+            name: The TV is on
+            icon: mdi:television-guide
+            state_content:
+              - state
+              - takeover
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_takeover_hdmi1
+            name: "HDMI 1: motion may take over"
+            icon: mdi:video-input-hdmi
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_takeover_hdmi2
+            name: "HDMI 2: motion may take over"
+            icon: mdi:video-input-hdmi
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_takeover_hdmi3
+            name: "HDMI 3: motion may take over"
+            icon: mdi:video-input-hdmi
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_takeover_other_input
+            name: "AV / Live TV: motion may take over"
+            icon: mdi:video-input-component
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_takeover_apps
+            name: "An app in front (YouTube, ...): motion may take over"
+            icon: mdi:apps
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+
   # ------------------------------------------------------------------ Light
   - title: Light and backlight
     path: light
@@ -358,6 +432,12 @@ views:
               - type: simple-entity
                 entity: media_player.family_room
                 name: TV
+              - entity: sensor.fresco_current_input
+                name: TV input
+              - type: attribute
+                entity: sensor.fresco_current_input
+                attribute: takeover
+                name: Motion may take this input over
               - entity: binary_sensor.fresco_showing_art
                 name: Art showing
               - entity: binary_sensor.sonoff_snzb_03pr2
@@ -546,6 +626,27 @@ views:
             vertical: false
             grid_options:
               columns: full
+          - type: markdown
+            content: >-
+              **Read TV input.** Asks the TV which input it is on
+              (`settings get global current_source`: HDMI1, HDMI2, HDMI3, AV) and stores the
+              answer. It only reads. The TV keeps the LAST input after you leave it, so the
+              answer only counts while the TV app (app_id com.realtek.tv) is in front: the
+              "TV input" row under Live state combines both. Runs by itself when the TV
+              gets to an input and once a minute while it stays there.
+          - type: tile
+            entity: script.fresco_detect_input
+            name: Read TV input
+            icon: mdi:video-input-hdmi
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_detect_input
+            vertical: false
+            grid_options:
+              columns: full
 
       # ---- 2. Live state
       - type: grid
@@ -565,6 +666,16 @@ views:
                 entity: media_player.family_room
                 attribute: app_id
                 name: TV app_id
+              - entity: sensor.fresco_current_input
+                name: TV input (detected)
+              - type: attribute
+                entity: sensor.fresco_current_input
+                attribute: takeover
+                name: Motion may take this input over
+              - type: attribute
+                entity: sensor.fresco_current_input
+                attribute: source
+                name: Last current_source read from the TV
               - entity: binary_sensor.sonoff_snzb_03pr2
                 name: Motion
               - entity: sensor.sonoff_snzb_03pr2_illuminance
@@ -634,6 +745,10 @@ views:
                 name: Load defaults
                 secondary_info: last-triggered
               - type: simple-entity
+                entity: script.fresco_detect_input
+                name: Read TV input
+                secondary_info: last-triggered
+              - type: simple-entity
                 entity: script.fresco_debug_show_screen
                 name: Debug - show what is in front
                 secondary_info: last-triggered
@@ -700,6 +815,10 @@ views:
               - type: simple-entity
                 entity: automation.fresco_resume_gallery_on_power_on
                 name: Resume Gallery on power-on
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_read_tv_input
+                name: Read TV input
                 secondary_info: last-triggered
               - type: simple-entity
                 entity: automation.fresco_sensor_health_alert
@@ -866,9 +985,13 @@ views:
           - type: markdown
             content: >-
               **Motion on.** Normally runs when the Sonoff sensor reports motion. Needs: master
-              switch on, not inside a quiet window, and the TV really off. Then it wakes the
-              TV (Android TV Remote power-on plus ADB WAKEUP), waits up to 45 s for it,
-              settles 8 s and starts art with takeover.
+              switch on, not inside a quiet window, and either the TV really off or the TV already
+              on an HDMI / AV input or app whose "motion may take over" switch is on. From
+              off it wakes the TV (Android TV Remote power-on plus ADB WAKEUP, a second
+              try after 20 s, gives up with a logbook line after 45 s), waits for the TV to
+              report an app, settles 3 s and starts art with takeover. On an input it reads
+              the input first and, if takeover is off for it, writes "left alone" to the
+              logbook and stops.
           - type: tile
             entity: automation.fresco_motion_on
             name: Run (conditions apply)
@@ -1060,6 +1183,30 @@ views:
               perform_action: automation.trigger
               target:
                 entity_id: automation.fresco_remember_gallery_at_shutdown
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Read TV input (automation).** Runs when the TV app (app_id com.realtek.tv:
+              HDMI, AV, Live TV) comes to the front and once a minute while it is there, and
+              runs the read-only "Read TV input" script. Run does the same now; with another
+              app in front its condition stops it. Not tied to the master switch (it never
+              acts on the TV).
+          - type: tile
+            entity: automation.fresco_read_tv_input
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_read_tv_input
               data:
                 skip_condition: false
             vertical: false
@@ -1304,6 +1451,7 @@ views:
                 - script.fresco_restore_backlight
                 - script.fresco_read_backlight
                 - script.fresco_load_defaults
+                - script.fresco_detect_input
                 - script.fresco_debug_show_screen
                 - script.fresco_debug_set_backlight
                 - script.fresco_debug_wake
@@ -1323,7 +1471,9 @@ views:
                 - automation.fresco_set_manual_backlight
                 - automation.fresco_remember_gallery_at_shutdown
                 - automation.fresco_resume_gallery_on_power_on
+                - automation.fresco_read_tv_input
                 - media_player.family_room
+                - sensor.fresco_current_input
                 - binary_sensor.sonoff_snzb_03pr2
                 - binary_sensor.fresco_showing_art
                 - binary_sensor.fresco_auto_on_allowed_now
@@ -1349,8 +1499,8 @@ views:
               **The normal flow**
 
               1. **Motion.** The Sonoff sensor reports motion (it waits 60 s of quiet before it reports clear).
-              2. **Motion on** (master switch on, outside the quiet windows, TV off): wakes the TV and waits for it, then runs **Start art** with takeover.
-              3. **Start art** opens the art in the chosen app: Gallery's slideshow (asking the TV which screen is in front before each step), or the screensaver (HOME, then BACK until it shows). Then it applies the lux-driven backlight.
+              2. **Motion on** (master switch on, outside the quiet windows): TV off, wakes it and waits for it; TV already on an HDMI / AV input or app, only if that input's takeover switch is on. Then it runs **Start art** with takeover (HOME first when something else is in front).
+              3. **Start art** opens the art in the chosen app: Gallery's slideshow (asking the TV which screen is in front before each step), or the screensaver (HOME, then BACK until it shows). If it cannot get there it writes why to the logbook. Then it applies the lux-driven backlight.
               4. **The backlight follows the room light.** Smoothed lux gives "Target backlight" (a log curve between lux low and lux high, in steps of 5). When it changes, **Apply lux-driven backlight** waits 10 s and sets the TV, but only while art is in front.
               5. **Off after stay-on time.** Every minute: no motion for the stay-on time, TV on, and art or the home screen in front, then ADB SLEEP.
               6. **Restore normal backlight.** 20 s after the app changes or the TV turns on, if the backlight is at an art level and art is gone, the normal backlight comes back.

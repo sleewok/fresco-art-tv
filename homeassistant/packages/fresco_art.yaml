@@ -36,6 +36,16 @@
 #     touch the TV, so they run even with the master switch off. Silence them with
 #     input_boolean.fresco_health_alerts_enabled.
 #
+#   - Input handling (fresco_takeover_*, sensor.fresco_current_input): the TV can be on an
+#     HDMI port, AV / Live TV or an app, not only on the home screen. Per input you choose
+#     whether motion may take over (HOME, then start art) or leave it alone. Works only
+#     while the TV is ALREADY on: a TV that motion wakes from off always gets art, because
+#     nobody was watching it. How the input is found: the Android TV Remote entity reports
+#     app_id "com.realtek.tv" while any live-TV-side input is in front (verified 2026-12-06),
+#     and `settings get global current_source` (ADB) says which one (HDMI1/HDMI2/HDMI3/AV).
+#     That setting is only meaningful while com.realtek.tv is in front, so it is read just
+#     before a decision, once a minute while an input is in front, and on the Debug tab.
+#
 # Safety switches: input_boolean.fresco_automation_enabled stops every automation in
 # this file that acts on the TV. See PLAN.md "Rollback" for removing the package.
 #
@@ -69,6 +79,24 @@ input_boolean:
     # `initial:`; the defaults script switches it on. Independent of the master switch.
     name: Fresco sensor alerts enabled
     icon: mdi:bell-ring-outline
+  # Per input: may motion take over when the TV is ALREADY on this input (switch to the home
+  # screen and start art)? Off = leave it alone. No `initial:`; the defaults script sets
+  # HDMI 1-3 and AV / Live TV on and apps off (and never touches the master switch).
+  fresco_takeover_hdmi1:
+    name: Fresco motion may take over HDMI 1
+    icon: mdi:video-input-hdmi
+  fresco_takeover_hdmi2:
+    name: Fresco motion may take over HDMI 2
+    icon: mdi:video-input-hdmi
+  fresco_takeover_hdmi3:
+    name: Fresco motion may take over HDMI 3
+    icon: mdi:video-input-hdmi
+  fresco_takeover_other_input:
+    name: Fresco motion may take over AV / Live TV
+    icon: mdi:video-input-component
+  fresco_takeover_apps:
+    name: Fresco motion may take over an app
+    icon: mdi:apps
 
 input_datetime:
   # Internal: when the TV last went from on to off/unavailable (set by automation 4).
@@ -238,6 +266,11 @@ input_text:
     # Debug tab only: the TV's answer from script.fresco_debug_show_screen, with the time.
     # Nothing else reads it. 255 is the most an input_text holds.
     max: 255
+  fresco_input_source:
+    name: Fresco TV input (last read)
+    # Internal: the TV's `current_source` setting (HDMI1, HDMI2, HDMI3, AV ...) as last read
+    # by script.fresco_detect_input. Only meaningful while app_id is com.realtek.tv.
+    max: 50
   fresco_art_app_ids:
     name: Fresco art app IDs (comma separated)
     # app_id values the TV reports while art is showing (set by the defaults script;
@@ -283,6 +316,50 @@ template:
           {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
           {{ is_state('binary_sensor.fresco_showing_art', 'on')
              or state_attr('media_player.family_room', 'app_id') in home }}
+
+  # -------------------------------------------------------------------------
+  # What the TV is on, in one normalised word. Verified live 2026-12-06 on this TV:
+  #   - on an HDMI port or AV the Android TV Remote entity reports app_id "com.realtek.tv"
+  #     (the TV app); the home screen is com.google.android.apps.tv.launcherx;
+  #   - the ADB entity is NOT usable here: its app_id reads "Window}" and hdmi_input None;
+  #   - `settings get global current_source` says HDMI1 / HDMI2 / HDMI3 / AV, but keeps the
+  #     LAST input after leaving it (it read HDMI2 while YouTube was in front), so it is
+  #     trusted only while app_id is com.realtek.tv. input_text.fresco_input_source holds it.
+  # States: Off, Home, Art, HDMI 1/2/3, AV / Live TV (any other input, also HDMI 4),
+  # Unknown input (in the TV app, source not read yet), App (anything else), Not known (no
+  # app_id). Attribute takeover: yes / no for an input or app (the per-input switch),
+  # not needed for Off, Home, Art and Not known.
+  # -------------------------------------------------------------------------
+  - sensor:
+      - name: Fresco current input
+        unique_id: fresco_current_input
+        icon: mdi:television-guide
+        state: >-
+          {% set tv = states('media_player.family_room') %}
+          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+          {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
+          {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
+          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% if tv in ['off', 'unavailable', 'unknown'] %}Off
+          {% elif app == 'com.realtek.tv' %}{% if src | regex_match('^HDMI[1-3]$') %}HDMI {{ src[-1] }}{% elif src in ['', 'NULL', 'UNKNOWN', 'UNAVAILABLE'] %}Unknown input{% else %}AV / Live TV{% endif %}
+          {% elif app in home %}Home
+          {% elif app in art %}Art
+          {% elif app == '' %}Not known
+          {% else %}App
+          {% endif %}
+        attributes:
+          takeover: >-
+            {% set tv = states('media_player.family_room') %}
+            {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+            {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
+            {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
+            {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+            {% if tv in ['off', 'unavailable', 'unknown'] or app in home or app in art or app == '' %}not needed
+            {% elif app == 'com.realtek.tv' %}{{ 'yes' if is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') else 'no' }}
+            {% else %}{{ 'yes' if is_state('input_boolean.fresco_takeover_apps', 'on') else 'no' }}
+            {% endif %}
+          app_id: "{{ state_attr('media_player.family_room', 'app_id') | default('', true) }}"
+          source: "{{ states('input_text.fresco_input_source') }}"
 
   # -------------------------------------------------------------------------
   # Smoothed room light: an exponential moving average of the sensor's lux, so a shadow,
@@ -454,9 +531,36 @@ script:
             J=/data/local/tmp/fresco_pq.jar;
             [ -s $J ] || { echo 'UEsDBBQAAAAAAAAAIVzCJt/gBAUAAAQFAAALAAAAY2xhc3Nlcy5kZXhkZXgKMDM1AC7cHbKMV5hGin4/ypeMsSfOTPWysNN7JwQFAABwAAAAeFY0EgAAAAAAAAAAcAQAAB4AAABwAAAADwAAAOgAAAAIAAAAJAEAAAEAAACEAQAACAAAAIwBAAABAAAAzAEAABgDAADsAQAA7AEAAO8BAADzAQAA9wEAAPsBAAARAgAALgIAADsCAABSAgAAZwIAAHsCAACPAgAAowIAAL8CAADhAgAACQMAACwDAAAvAwAAMwMAADcDAABMAwAAWQMAAGMDAABxAwAAfQMAAIMDAACIAwAAkgMAAJsDAACpAwAAAAAAAAQAAAAFAAAABgAAAAcAAAAIAAAACQAAAAoAAAALAAAADAAAAA0AAAAOAAAADwAAABAAAAATAAAAAAAAAAAAAAAAAAAAAQAAAAAAAADUAwAAAgAAAAAAAADcAwAAAwAAAAEAAADkAwAAAwAAAAkAAADsAwAAAwAAAAwAAAD0AwAAEQAAAA0AAAD8AwAAEgAAAA0AAAAEBAAACAAEABkAAAACAAMAFwAAAAMABwAYAAAABAAGABsAAAAFAAIAGgAAAAkAAAAWAAAACQABABwAAAALAAUAFAAAAAwABAAVAAAAAwAAAAEAAAAGAAAAAAAAAP////8AAAAAaAQAAAAAAAABSQACSUkAAklMAAJMTAAUTGFuZHJvaWQvb3MvSUJpbmRlcjsAG0xhbmRyb2lkL29zL1NlcnZpY2VNYW5hZ2VyOwALTGZyZXNjby9QcTsAFUxqYXZhL2lvL1ByaW50U3RyZWFtOwATTGphdmEvbGFuZy9JbnRlZ2VyOwASTGphdmEvbGFuZy9PYmplY3Q7ABJMamF2YS9sYW5nL1N0cmluZzsAEkxqYXZhL2xhbmcvU3lzdGVtOwAaTHZlbmRvci9ydGsvdHYvSUFpZGxSdGtQUTsAIEx2ZW5kb3IvcnRrL3R2L0lBaWRsUnRrUFFDbGllbnQ7ACZMdmVuZG9yL3J0ay90di9JQWlkbFJ0a1R2U2VydmljZSRTdHViOwAhTHZlbmRvci9ydGsvdHYvSUFpZGxSdGtUdlNlcnZpY2U7AAFWAAJWSQACVkwAE1tMamF2YS9sYW5nL1N0cmluZzsAC2FzSW50ZXJmYWNlAAhjcmVhdGVQUQAMZ2V0QmFja2xpZ2h0AApnZXRTZXJ2aWNlAARtYWluAANvdXQACHBhcnNlSW50AAdwcmludGxuAAxzZXRCYWNrbGlnaHQAJ3ZlbmRvci5ydGsudHYuSUFpZGxSdGtUdlNlcnZpY2UvZGVmYXVsdAAAAAEAAAAAAAAAAQAAAAcAAAABAAAABwAAAAEAAAAKAAAAAQAAAAEAAAABAAAAAAAAAAEAAAAOAAAABQABAAIAAAAAAAAAJgAAABoAHQBxEAAAAAAMAHEQBgAAAAwAEgFyIAcAEAAMARICRgIEAnEQAwACAAoCOgIGAHIgBQAhAAoCchAEAAEACgJiAwAAbiACACMADgAAAAEAAQmMCAwAAAAAAAAAAQAAAAAAAAABAAAAHgAAAHAAAAACAAAADwAAAOgAAAADAAAACAAAACQBAAAEAAAAAQAAAIQBAAAFAAAACAAAAIwBAAAGAAAAAQAAAMwBAAACIAAAHgAAAOwBAAABEAAABwAAANQDAAABIAAAAQAAAAwEAAAAIAAAAQAAAGgEAAAAEAAAAQAAAHAEAABQSwECFAAUAAAAAAAAACFcwibf4AQFAAAEBQAACwAAAAAAAAAAAAAAgAEAAAAAY2xhc3Nlcy5kZXhQSwUGAAAAAAEAAQA5AAAALQUAAAAA' | base64 -d > $J; chmod 444 $J; };
             CLASSPATH=$J:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq {{ lvl }}
-      - action: "input_boolean.turn_{{ 'on' if mark | default(true) | bool else 'off' }}"
-        target:
-          entity_id: input_boolean.fresco_backlight_overridden
+      # The helper prints the level it set (or reads), so a last line that is a plain number
+      # means it worked. If it did not (jar broken, service busy, ADB cut off) say so in the
+      # logbook. The flag then never goes OFF on a failed restore (the TV would stay at the
+      # art level with nothing left to put it back); it still goes ON for a failed art level,
+      # which is harmless, because restore would simply set the normal level.
+      - variables:
+          pq_reply: >-
+            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {{ (r.strip().splitlines() | last | default('', true)) | trim }}
+      - if:
+          - condition: template
+            value_template: "{{ pq_reply | regex_match('^[0-9]{1,3}$') }}"
+        then:
+          - action: "input_boolean.turn_{{ 'on' if mark | default(true) | bool else 'off' }}"
+            target:
+              entity_id: input_boolean.fresco_backlight_overridden
+        else:
+          - if:
+              - condition: template
+                value_template: "{{ mark | default(true) | bool }}"
+            then:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.fresco_backlight_overridden
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: script.fresco_set_picture_backlight
+              message: >-
+                Backlight helper did not confirm level {{ level | default(70) }}. TV said: {{ pq_reply[:80] if pq_reply != '' else '(nothing)' }}
       # Keeps queued runs from landing back to back.
       - delay:
           seconds: 3
@@ -469,7 +573,7 @@ script:
     sequence:
       - action: script.fresco_set_picture_backlight
         data:
-          level: "{{ states('sensor.fresco_backlight_level') | int(100) }}"
+          level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
           require_art: true
           mark: true
 
@@ -536,21 +640,68 @@ script:
         data:
           value: "{{ tv_level | int }}"
 
+  # Reads which input the TV is on (`settings get global current_source`: HDMI1, HDMI2,
+  # HDMI3, AV ...) into input_text.fresco_input_source. Read-only on the TV, one fast ADB
+  # call. The setting keeps the LAST input after leaving it, so only the app_id
+  # com.realtek.tv (the TV app) says it is the current one: see sensor.fresco_current_input.
+  fresco_detect_input:
+    alias: Fresco - read TV input
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.android_tv_192_168_0_133
+        data:
+          command: settings get global current_source
+        continue_on_error: true
+      # A short plain word (no spaces: HDMI1, AV, null), otherwise the helper keeps its last value (an error text or an
+      # empty reply must never overwrite it).
+      - variables:
+          raw: >-
+            {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+            {{ (r.strip().splitlines() | last | default('', true)) | trim }}
+      - if:
+          - condition: template
+            value_template: "{{ raw | regex_match('^[A-Za-z0-9_-]{1,20}$') }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_input_source
+            data:
+              value: "{{ raw }}"
+
   # Start art on a TV that is already on, then set the lux-driven backlight.
-  #   takeover: true = may replace another app (motion-on: the TV was just woken,
-  #                     nobody is watching it);
+  #   takeover: true = may replace whatever is in front: another app, or an HDMI / AV input
+  #                    (motion-on: the TV was just woken, or it sits on an input motion may
+  #                    take over); the TV is sent HOME first;
   #             false = only act from the home screen or a Gallery screen (resume).
+  # Every way out without art is written to the logbook (this script's own entries), so a
+  # start that did nothing says why instead of failing silently.
   fresco_start_art:
     alias: Fresco - start art
     mode: single
     max_exceeded: silent
     fields:
       takeover:
-        description: Replace another app in front (true for motion-on, false for resume)
+        description: Replace another app or input in front (true for motion-on, false for resume)
         default: false
         selector:
           boolean:
     sequence:
+      # A top-level gate (an `if` that stops the whole run), not a condition inside `choose`.
+      - if:
+          - condition: template
+            value_template: "{{ states('media_player.android_tv_192_168_0_133') in ['unavailable', 'unknown'] }}"
+        then:
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: script.fresco_start_art
+              message: "Start art: ADB is unavailable, so the TV was not touched"
+          - stop: ADB is unavailable
       - choose:
           - conditions:
               - condition: state
@@ -560,36 +711,39 @@ script:
             # twice on the home screen (verified 2026-12-02). Anywhere else BACK would
             # leave an app or end the screensaver, so it is only sent from the home screen.
             sequence:
-              - condition: template
-                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
               - action: androidtv.adb_command
                 target:
                   entity_id: media_player.android_tv_192_168_0_133
                 data:
                   command: dumpsys activity activities | grep -m1 topResumedActivity
-              # A power-on can land in Gallery (its art page). The screensaver starts from
-              # the home screen, so go there first (HOME, key 3), then ask again.
+              # Go to the home screen first (HOME, key 3; one round trip: press, wait,
+              # ask again) when Gallery is in front (a power-on can land in its art page),
+              # or, with takeover, when anything else is (an app, or an HDMI / AV input).
               - if:
                   - condition: template
                     value_template: >-
-                      {{ 'com.mk.tv.gallery' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+                      {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                      {{ 'com.mk.tv.gallery' in r
+                         or (takeover | default(false) | bool and 'launcherx' not in r and 'tvlauncher' not in r and 'DreamActivity' not in r) }}
                 then:
                   - action: androidtv.adb_command
                     target:
                       entity_id: media_player.android_tv_192_168_0_133
                     data:
-                      command: input keyevent 3
-                  - delay:
-                      seconds: 3
-                  - action: androidtv.adb_command
-                    target:
-                      entity_id: media_player.android_tv_192_168_0_133
+                      command: input keyevent 3; sleep 2.5; dumpsys activity activities | grep -m1 topResumedActivity
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
+                      {{ not ('launcherx' in r or 'tvlauncher' in r) }}
+                then:
+                  - action: logbook.log
                     data:
-                      command: dumpsys activity activities | grep -m1 topResumedActivity
-              - condition: template
-                value_template: >-
-                  {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
-                  {{ 'launcherx' in r or 'tvlauncher' in r }}
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: >-
+                        Start art (screensaver): the home screen is not in front, so BACK was not sent. In front: {{ (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string).strip()[:110] }}
+                  - stop: not on the home screen
               # One BACK at a time, checking the TV after each. With the home screen
               # already at the top, the first BACK starts the screensaver and a second
               # one straight after would end it again (seen 2026-12-02); with it scrolled
@@ -607,13 +761,21 @@ script:
                     {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
                     {{ 'DreamActivity' in r or repeat.index >= 3 }}
               # Only dim if the screensaver really is in front (three BACKs may not get there).
-              - condition: template
-                value_template: >-
-                  {{ 'DreamActivity' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ 'DreamActivity' not in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: "Start art (screensaver): three BACK presses did not start it"
+                  - stop: screensaver did not start
               # Just confirmed above, so no second check on the TV.
               - action: script.fresco_set_picture_backlight
                 data:
-                  level: "{{ states('sensor.fresco_backlight_level') | int(100) }}"
+                  level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
                   require_art: false
                   mark: true
           - conditions:
@@ -625,16 +787,16 @@ script:
             # each round asks the TV which screen is in front and takes one step:
             #   slideshow (ImagePlayActivity)          -> done
             #   art page (ArtistGalleryActivity, Play focused), or
-            #   Gallery dashboard (MainActivity)       -> Enter
+            #   Gallery dashboard (MainActivity)       -> Enter (DPAD_CENTER, over ADB)
             #   Gallery splash                         -> wait
             #   home screen (or any app, if takeover)  -> launch Gallery (Splash)
-            #   any other app, no takeover             -> stop, touch nothing
+            #   HDMI / AV input (com.realtek.tv), takeover -> HOME (verified 2026-12-06: HOME
+            #                                             from an HDMI input reaches the launcher)
+            #   any other app / input, no takeover     -> stop, touch nothing
             # So a TV that comes back on into Gallery's art page needs one Enter, not
             # the whole sequence. Every Enter follows a check that a Gallery screen is
             # in front, so a failed launch can never press Enter on the home screen.
             sequence:
-              - condition: template
-                value_template: "{{ states('media_player.android_tv_192_168_0_133') not in ['unavailable', 'unknown'] }}"
               - repeat:
                   sequence:
                     - action: androidtv.adb_command
@@ -649,22 +811,34 @@ script:
                           {% elif 'ArtistGalleryActivity' in r or 'com.mk.tv.gallery/.ui.main.MainActivity' in r %}gallery_page
                           {% elif 'com.mk.tv.gallery/' in r %}gallery_loading
                           {% elif 'launcherx' in r or 'tvlauncher' in r %}home
+                          {% elif 'com.realtek.tv/' in r %}tv_input
                           {% else %}other
                           {% endif %}
                     - choose:
                         - conditions: "{{ screen == 'gallery_page' }}"
                           sequence:
-                            - action: remote.send_command
+                            # ADB, not the Remote entity: it works with the Remote unavailable and is
+                            # the same DPAD_CENTER key.
+                            - action: androidtv.adb_command
                               target:
-                                entity_id: remote.family_room
+                                entity_id: media_player.android_tv_192_168_0_133
                               data:
-                                command: DPAD_CENTER
+                                command: input keyevent 23
                             - delay:
                                 seconds: 4
                         - conditions: "{{ screen == 'gallery_loading' }}"
                           sequence:
                             - delay:
                                 seconds: 3
+                        - conditions: "{{ screen == 'tv_input' and takeover | default(false) | bool }}"
+                          sequence:
+                            - action: androidtv.adb_command
+                              target:
+                                entity_id: media_player.android_tv_192_168_0_133
+                              data:
+                                command: input keyevent 3
+                            - delay:
+                                seconds: 2
                         - conditions: "{{ screen == 'home' or (screen == 'other' and takeover | default(false) | bool) }}"
                           sequence:
                             - action: androidtv.adb_command
@@ -675,18 +849,32 @@ script:
                             - delay:
                                 seconds: 8
                   # Re-reads the last answer from the TV (the variables above are local
-                  # to each round). Stops on the slideshow, on another app when not
-                  # taking over, or after 6 rounds (a full launch needs 4).
+                  # to each round). Stops on the slideshow, on another app or input when not
+                  # taking over, or after 7 rounds (a full launch from an HDMI input needs 5).
                   until: >-
                     {% set r = state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string %}
-                    {{ 'ImagePlayActivity' in r or repeat.index >= 6
+                    {{ 'ImagePlayActivity' in r or repeat.index >= 7
                        or ('com.mk.tv.gallery/' not in r and 'launcherx' not in r and 'tvlauncher' not in r
                            and not (takeover | default(false) | bool)) }}
-              - condition: template
-                value_template: "{{ 'ImagePlayActivity' in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ 'ImagePlayActivity' not in (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string) }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: >-
+                        Start art (Gallery{{ ', resume style' if not (takeover | default(false) | bool) else ', takeover' }}): no slideshow, stopped. In front: {{ (state_attr('media_player.android_tv_192_168_0_133', 'adb_response') | default('', true) | string).strip()[:110] }}
+                  - stop: no slideshow
               # Gallery has just applied its own stored slider value; the lux-driven level
-              # replaces it (the last writer wins, and Gallery doesn't write again).
-              - action: script.fresco_apply_brightness
+              # replaces it (the last writer wins, and Gallery doesn't write again). The
+              # slideshow was confirmed a moment ago, so the set script needs no second check.
+              - action: script.fresco_set_picture_backlight
+                data:
+                  level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
+                  require_art: false
+                  mark: true
 
   # ---------------------------------------------------------------------------
   # Fills every setting with its starting value. Run once after installing; running it
@@ -760,6 +948,24 @@ script:
       - action: input_boolean.turn_on
         target:
           entity_id: input_boolean.fresco_resume_enabled
+      # Input handling, only for a TV that is ALREADY on (a TV woken from off always gets
+      # art): HDMI 1-3 and AV / Live TV may be taken over, an app in front may not. Turn
+      # an HDMI input off when a console or box on it is used.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_takeover_hdmi1
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_takeover_hdmi2
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_takeover_hdmi3
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_takeover_other_input
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.fresco_takeover_apps
       # Sensor-health alerts: on, with the starting thresholds.
       - action: input_boolean.turn_on
         target:
@@ -1000,7 +1206,13 @@ script:
 
 automation:
   # -------------------------------------------------------------------------
-  # 1. Motion on: wake the TV and start art (only outside the quiet windows)
+  # 1. Motion on: start art (only outside the quiet windows). Two cases:
+  #    a) the TV is off: wake it, wait for it, start art. Nobody was watching, so it takes
+  #       over whatever it wakes into (home, an app, an HDMI input).
+  #    b) the TV is ALREADY on an HDMI / AV input or an app: only if the switch for that
+  #       input (fresco_takeover_*) says motion may take over; the input is read from the
+  #       TV just before deciding. Off (default for apps) = left alone, with a logbook line.
+  #    Home screen and art are never touched here (art is already the goal).
   # -------------------------------------------------------------------------
   - id: fresco_motion_on
     alias: "Fresco - Motion On"
@@ -1021,37 +1233,113 @@ automation:
       - condition: state
         entity_id: binary_sensor.fresco_auto_on_allowed_now
         state: "on"
-      # The TV must really be off. 'unavailable' (Android TV Remote dropped off the
-      # network) only counts if ADB agrees the TV is not in use. (Cast is no use here:
-      # it reads "off" while the TV plays an app.)
+      # Either the TV is really off ('unavailable' (Android TV Remote dropped off the
+      # network) only counts if ADB agrees the TV is not in use; Cast is no use here: it
+      # reads "off" while the TV plays an app), or it is on an input / app that some
+      # takeover switch allows. This is the cheap check; the exact input is read in the
+      # actions. com.realtek.tv is the TV app (HDMI, AV, Live TV).
       - condition: template
         value_template: >
           {% set tv = states('media_player.family_room') %}
-          {{ tv == 'off' or (tv in ['unavailable', 'unknown']
-             and states('media_player.android_tv_192_168_0_133') in ['off', 'standby', 'unavailable']) }}
+          {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+          {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
+          {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+          {% set off = tv == 'off' or (tv in ['unavailable', 'unknown']
+             and states('media_player.android_tv_192_168_0_133') in ['off', 'standby', 'unavailable']) %}
+          {% set on_input = tv == 'on' and app == 'com.realtek.tv'
+             and (is_state('input_boolean.fresco_takeover_hdmi1', 'on') or is_state('input_boolean.fresco_takeover_hdmi2', 'on')
+                  or is_state('input_boolean.fresco_takeover_hdmi3', 'on') or is_state('input_boolean.fresco_takeover_other_input', 'on')) %}
+          {% set on_app = tv == 'on' and app not in ['', 'com.realtek.tv'] and app not in home and app not in art
+             and is_state('input_boolean.fresco_takeover_apps', 'on') %}
+          {{ off or on_input or on_app }}
     actions:
-      # Wake: Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
-      # nothing on a TV that is already awake. (Cast turn_on is not used: it can
-      # launch the Cast receiver screen.)
-      - action: media_player.turn_on
-        target:
-          entity_id: media_player.family_room
-        continue_on_error: true
-      - action: androidtv.adb_command
-        target:
-          entity_id: media_player.android_tv_192_168_0_133
-        data:
-          command: input keyevent 224
-        continue_on_error: true
-      # Wait for the TV to come up (the Fresco is slow: 2 GB RAM), then settle.
-      - wait_template: >
-          {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
-        timeout: "00:00:45"
-        continue_on_timeout: true
-      - delay:
-          seconds: 8
-      # takeover: the TV was off a moment ago, so whatever app it woke into is not
-      # being watched.
+      - variables:
+          tv_was_off: "{{ states('media_player.family_room') != 'on' }}"
+      - if:
+          - condition: template
+            value_template: "{{ tv_was_off }}"
+        then:
+          # Wake: Android TV Remote power-on, plus ADB WAKEUP (keycode 224), which does
+          # nothing on a TV that is already awake. (Cast turn_on is not used: it can
+          # launch the Cast receiver screen.)
+          - action: media_player.turn_on
+            target:
+              entity_id: media_player.family_room
+            continue_on_error: true
+          - action: androidtv.adb_command
+            target:
+              entity_id: media_player.android_tv_192_168_0_133
+            data:
+              command: input keyevent 224
+            continue_on_error: true
+          # Wait for the TV to come up (the Fresco is slow: 2 GB RAM). Not up after 20 s:
+          # wake it once more and give it 25 s. Still not up: say so and stop.
+          - wait_template: >
+              {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
+            timeout: "00:00:20"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+            then:
+              - action: media_player.turn_on
+                target:
+                  entity_id: media_player.family_room
+                continue_on_error: true
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.android_tv_192_168_0_133
+                data:
+                  command: input keyevent 224
+                continue_on_error: true
+              - wait_template: >
+                  {{ states('media_player.family_room') not in ['off', 'unavailable', 'unknown'] }}
+                timeout: "00:00:25"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not wait.completed }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: automation.fresco_motion_on
+                      message: "Motion on: the TV did not wake after two attempts (45 s), so no art was started"
+                  - stop: the TV did not wake
+          # Settle: go as soon as the TV reports an app (it does so a few seconds after it
+          # comes on), then a short pause. Was a fixed 8 s after "on".
+          - wait_template: "{{ (state_attr('media_player.family_room', 'app_id') | default('', true) | string) != '' }}"
+            timeout: "00:00:15"
+            continue_on_timeout: true
+          - delay:
+              seconds: 3
+        else:
+          # The TV was already on: find out which input, then check its switch.
+          - action: script.fresco_detect_input
+            continue_on_error: true
+          - if:
+              - condition: template
+                # Same rule as sensor.fresco_current_input's takeover attribute, written out
+                # from the helper so no entity has to update first.
+                value_template: >-
+                  {% set app = state_attr('media_player.family_room', 'app_id') | default('', true) | string %}
+                  {% set src = states('input_text.fresco_input_source') | upper | replace(' ', '') %}
+                  {% set art = states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list %}
+                  {% set home = ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher'] %}
+                  {% if app == 'com.realtek.tv' %}{{ not is_state('input_boolean.fresco_takeover_' ~ ('hdmi' ~ src[-1] if src | regex_match('^HDMI[1-3]$') else 'other_input'), 'on') }}
+                  {% elif app in home or app in art or app == '' %}true
+                  {% else %}{{ not is_state('input_boolean.fresco_takeover_apps', 'on') }}
+                  {% endif %}
+            then:
+              - action: logbook.log
+                data:
+                  name: Fresco
+                  entity_id: automation.fresco_motion_on
+                  message: >-
+                    Motion on: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.family_room', 'app_id') }}) and either motion may not take that over or there is nothing to take over, so it was left alone
+              - stop: left alone, takeover is off for this input
+      # takeover: the TV was off a moment ago, or sits on an input motion may take over,
+      # so whatever is in front is not being watched. start_art sends HOME first.
       - action: script.fresco_start_art
         data:
           takeover: true
@@ -1077,9 +1365,10 @@ automation:
       # the TV on all night. last_changed covers both clear and unavailable.
       - condition: template
         value_template: >
+          {% set m = states.binary_sensor.sonoff_snzb_03pr2 %}
           {{ not is_state('binary_sensor.sonoff_snzb_03pr2', 'on')
-             and (now() - states.binary_sensor.sonoff_snzb_03pr2.last_changed).total_seconds()
-                 >= (states('input_number.fresco_stay_on') | int(15)) * 60 }}
+             and (m is none or (now() - m.last_changed).total_seconds()
+                 >= (states('input_number.fresco_stay_on') | int(15)) * 60) }}
       - condition: not
         conditions:
           - condition: state
@@ -1121,13 +1410,21 @@ automation:
     triggers:
       - trigger: state
         entity_id: sensor.fresco_backlight_level
-        # A restart or template reload is not a change of target.
+        # A restart or template reload is not a change of target (seen 2026-12-06: a reload
+        # makes the sensor unavailable and then new, which fired this twice).
         not_from:
+          - unavailable
+          - unknown
+        not_to:
           - unavailable
           - unknown
     conditions:
       - condition: state
         entity_id: input_boolean.fresco_automation_enabled
+        state: "on"
+      # A TV that is off has no art in front: skip the ADB question the script would ask.
+      - condition: state
+        entity_id: media_player.family_room
         state: "on"
     actions:
       - delay:
@@ -1298,13 +1595,44 @@ automation:
       # art page with Play focused: start_art then needs one Enter). Never over an app
       # someone chose; a missing app_id doesn't count. start_art (takeover off) asks the
       # TV which screen is in front before every step.
-      - condition: template
-        value_template: >
-          {{ state_attr('media_player.family_room', 'app_id') in
-             ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+      - if:
+          - condition: template
+            value_template: >
+              {{ state_attr('media_player.family_room', 'app_id') not in
+                 ['com.google.android.apps.tv.launcherx', 'com.google.android.tvlauncher', 'com.mk.tv.gallery'] }}
+        then:
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: automation.fresco_resume_gallery_on_power_on
+              message: "Resume: the TV is on {{ states('sensor.fresco_current_input') }} (app {{ state_attr('media_player.family_room', 'app_id') }}), not the home screen or Gallery, so art was not resumed"
+          - stop: not on home or Gallery
       - action: script.fresco_start_art
         data:
           takeover: false
+
+  # -------------------------------------------------------------------------
+  # 5b. Keep input_text.fresco_input_source current while the TV is on an input (app_id
+  #     com.realtek.tv): when it gets there, and once a minute (the user may change ports
+  #     without leaving the TV app). One fast read-only ADB call. Bookkeeping only (it never
+  #     acts on the TV), so it is not gated on the master switch.
+  # -------------------------------------------------------------------------
+  - id: fresco_read_tv_input
+    alias: "Fresco - Read TV Input"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: media_player.family_room
+        attribute: app_id
+        to: com.realtek.tv
+      - trigger: time_pattern
+        minutes: "/1"
+    conditions:
+      - condition: template
+        value_template: "{{ state_attr('media_player.family_room', 'app_id') == 'com.realtek.tv' }}"
+    actions:
+      - action: script.fresco_detect_input
 
   # -------------------------------------------------------------------------
   # 6. Sensor health alert. Watches the Sonoff sensor and tells you when it is offline,
