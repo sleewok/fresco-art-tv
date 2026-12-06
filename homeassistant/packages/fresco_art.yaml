@@ -83,8 +83,9 @@
 # Safety switches: input_boolean.fresco_automation_enabled stops every automation in
 # this file that acts on the TV. See PLAN.md "Rollback" for removing the package.
 #
-# See ../../README.md for setup order and the test checklist, and ../../CHANGES.md
-# for what differs from the originally pasted plan.
+# See ../../docs/SETUP.md for the setup order (its section "Verification checklist" is the
+# test checklist) and ../../docs/CONFIG-POINTS.md for every place you edit, and
+# ../../CHANGES.md for what differs from the originally pasted plan.
 
 input_boolean:
   fresco_automation_enabled:
@@ -802,9 +803,11 @@ script:
               - condition: state
                 entity_id: input_select.fresco_art_method
                 state: Screensaver
-            # Google TV starts its ambient mode (the screensaver) when BACK is pressed
-            # twice on the home screen (verified 2026-12-02). Anywhere else BACK would
-            # leave an app or end the screensaver, so it is only sent from the home screen.
+            # Google TV starts its ambient mode (the screensaver) when BACK is pressed on the
+            # home screen (verified 2026-12-02): once from the top of it, or up to three
+            # times, one at a time, when it is scrolled down (see the repeat below). Anywhere
+            # else BACK would leave an app or end the screensaver, so it is only sent from
+            # the home screen.
             sequence:
               - action: androidtv.adb_command
                 target:
