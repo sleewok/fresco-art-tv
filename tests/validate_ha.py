@@ -1672,6 +1672,11 @@ if ps:
         r2_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(bad_cfg), "-OutDir", str(Path(td) / "out2")],
                              capture_output=True, text=True)
         check("Apply-FrescoConfig.ps1 refuses a malformed entity id", (r2_.returncode != 0, (Path(td) / "out2").exists()), (True, False))
+        up_cfg = Path(td) / "upper.json"
+        up_cfg.write_text(json.dumps({**FAKE, "motion": "binary_sensor.T_Motion"}), encoding="utf-8")
+        r3_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(up_cfg), "-OutDir", str(Path(td) / "out3")],
+                             capture_output=True, text=True)
+        check("Apply-FrescoConfig.ps1 refuses an id with upper-case letters, with the lower-case message", (r3_.returncode != 0, "lower case" in r3_.stderr + r3_.stdout, (Path(td) / "out3").exists()), (True, True, False))
 else:
     print("  [skip] no PowerShell found: Apply-FrescoConfig.ps1 not exercised")
 check("example config has all seven keys", sorted(json.loads((ROOT / "fresco_config.example.json").read_text(encoding="utf-8"))), sorted(PH))
