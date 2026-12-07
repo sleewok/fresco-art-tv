@@ -57,7 +57,7 @@ foreach ($key in $placeholders.Keys) {
         continue
     }
     $value = $value.Trim()
-    if ($value -notmatch ('^' + $domainOf[$key] + '\.[a-z0-9_]+$')) {
+    if ($value -cnotmatch ('^' + $domainOf[$key] + '\.[a-z0-9_]+$')) {
         throw "'$key' must look like $($domainOf[$key]).some_name (lower case), got: $value"
     }
     foreach ($s in $sources) {

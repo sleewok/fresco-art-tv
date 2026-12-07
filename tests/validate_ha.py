@@ -1511,20 +1511,41 @@ for method_, app_, want in (("Custom app", "com.example.art", "input_boolean.tur
 print("\n3u. Generalisation guards: no owner-specific content, placeholders in one documented place, config tooling")
 import json, os, shutil, subprocess, tempfile
 
+# Outside a git checkout there is no ignore list to ask, so skip what this repo's .gitignore names (your own config, adb tools, output, caches).
 SKIP_DIRS = {".git", ".venv", "tools", "results", ".claude", "build", "__pycache__", "node_modules"}
+SKIP_FILES = {"fresco_config.json"}
 TEXT_EXT = {".md", ".yaml", ".yml", ".ps1", ".py", ".json", ".txt", ".gitignore"}
 
 
-def repo_text_files():
-    for dp, dns, fns in os.walk(ROOT):
+def _is_text(fp):
+    return fp.suffix.lower() in TEXT_EXT or fp.name == ".gitignore"
+
+
+def repo_text_files(root=ROOT):
+    """Text files that belong to the repo: from git (tracked plus untracked-but-not-ignored, so git-ignored files such as your own
+    fresco_config.json are never scanned); else a directory walk with an explicit skip list."""
+    root = Path(root)
+    listed = None
+    if shutil.which("git"):
+        try:
+            r = subprocess.run(["git", "-C", str(root), "ls-files", "--cached", "--others", "--exclude-standard", "-z"], capture_output=True, check=True)
+            listed = [root / n for n in r.stdout.decode("utf-8", errors="replace").split("\0") if n]
+            listed = [fp for fp in listed if fp.is_file()]
+        except (subprocess.SubprocessError, OSError):
+            listed = None
+    if listed:
+        return sorted(fp for fp in listed if _is_text(fp))
+    found = []
+    for dp, dns, fns in os.walk(root):
         dns[:] = [d for d in dns if d not in SKIP_DIRS]
         for fn in fns:
             fp = Path(dp) / fn
-            if fp.suffix.lower() in TEXT_EXT or fn == ".gitignore":
-                yield fp
+            if fn not in SKIP_FILES and _is_text(fp):
+                found.append(fp)
+    return sorted(found)
 
 
-REPO_FILES = list(repo_text_files())
+REPO_FILES = repo_text_files()
 check("the scan sees the package, dashboard, validator, scripts and notes", sorted({f.name for f in REPO_FILES} & {"fresco_art.yaml", "dashboard_fresco.yaml", "validate_ha.py", "README.md", "Common.ps1", "send-wol.ps1"}),
       ["Common.ps1", "README.md", "dashboard_fresco.yaml", "fresco_art.yaml", "send-wol.ps1", "validate_ha.py"])
 
@@ -1553,14 +1574,43 @@ check("no MAC address anywhere", bad_mac, [])
 # ---- no known personal strings (built from pieces so this file does not contain them)
 PERSONAL = ["s" + "leew" + "ok", "s" + "leew", "uber" + "active", "chicken" + "killer", "pixel_" + "9a", "pixel " + "9a", "n00" + "bs", "7c:01:" + "3e", "98:7a:" + "9b",
             "192.168." + "0.", "family_" + "room", "sonoff_" + "snzb", "googletv" + "6032", "android_tv_" + "192", "mobile_app_" + "pixel"]
-hits = []
-for f in REPO_FILES:
-    low = f.read_text(encoding="utf-8", errors="replace").lower()
-    low = re.sub(r"github\.com/" + "s" + "leew" + r"ok/[\w.-]+", "", low)  # a link to the project's own repository is fine
-    for t in PERSONAL:
-        if t.lower() in low:
-            hits.append((f.name, t[:4] + "..."))
-check("no personal string (owner handle, domain, phone, SSID, MAC, room, entity ids) in any tracked-style text file", hits, [])
+
+
+def personal_hits(files):
+    out = []
+    for f in files:
+        low = f.read_text(encoding="utf-8", errors="replace").lower()
+        low = re.sub(r"github\.com/" + "s" + "leew" + r"ok/[\w.-]+", "", low)  # a link to the project's own repository is fine
+        for t in PERSONAL:
+            if t.lower() in low:
+                out.append((f.name, t[:4] + "..."))
+    return out
+
+
+check("no personal string (owner handle, domain, phone, SSID, MAC, room, entity ids) in any tracked-style text file", personal_hits(REPO_FILES), [])
+check("the scan never reads your own fresco_config.json (git-ignored, holds your real entity ids)", [f for f in REPO_FILES if f.name == "fresco_config.json"], [])
+if shutil.which("git"):
+    with tempfile.TemporaryDirectory() as td_:
+        tdp = Path(td_)
+        subprocess.run(["git", "-C", td_, "init", "-q"], check=True, capture_output=True)
+        (tdp / ".gitignore").write_text("fresco_config.json\nbuild/\n", encoding="utf-8")
+        (tdp / "README.md").write_text("clean\n", encoding="utf-8")
+        real_looking = json.dumps({"motion": "binary_sensor." + "family_" + "room_motion", "notify": "notify." + "mobile_app_" + "pixel_" + "9a"})
+        (tdp / "fresco_config.json").write_text(real_looking, encoding="utf-8")
+        (tdp / "build").mkdir()
+        (tdp / "build" / "fresco_art.yaml").write_text(real_looking, encoding="utf-8")
+        scanned_ = repo_text_files(tdp)
+        check("a git-ignored fresco_config.json (and build/) holding real-looking ids is not scanned and does not fail the personal-string check",
+              ([f.name for f in scanned_], personal_hits(scanned_), bool(personal_hits([tdp / "fresco_config.json"]))), ([".gitignore", "README.md"], [], True))
+        (tdp / "notes.md").write_text(real_looking, encoding="utf-8")
+        check("a new, not-ignored file with those ids is still scanned and does fail it", personal_hits(repo_text_files(tdp)) != [], True)
+with tempfile.TemporaryDirectory() as td_:
+    tdp = Path(td_)  # not a git checkout: the walk fallback with its explicit skip list
+    (tdp / "README.md").write_text("clean\n", encoding="utf-8")
+    (tdp / "fresco_config.json").write_text(json.dumps({"motion": "binary_sensor." + "family_" + "room_motion"}), encoding="utf-8")
+    (tdp / "build").mkdir()
+    (tdp / "build" / "x.yaml").write_text("x: 1\n", encoding="utf-8")
+    check("outside a git checkout the walk fallback skips fresco_config.json and build/", [f.name for f in repo_text_files(tdp)], ["README.md"])
 
 # ---- placeholders: seven, documented once in the CONFIG block, no one is the start of another
 PH = {"motion": "binary_sensor.your_motion_sensor", "lux": "sensor.your_lux_sensor", "battery": "sensor.your_battery_sensor",
@@ -1622,6 +1672,11 @@ if ps:
         r2_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(bad_cfg), "-OutDir", str(Path(td) / "out2")],
                              capture_output=True, text=True)
         check("Apply-FrescoConfig.ps1 refuses a malformed entity id", (r2_.returncode != 0, (Path(td) / "out2").exists()), (True, False))
+        up_cfg = Path(td) / "upper.json"
+        up_cfg.write_text(json.dumps({**FAKE, "motion": "binary_sensor.T_Motion"}), encoding="utf-8")
+        r3_ = subprocess.run([ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "scripts" / "Apply-FrescoConfig.ps1"), "-ConfigPath", str(up_cfg), "-OutDir", str(Path(td) / "out3")],
+                             capture_output=True, text=True)
+        check("Apply-FrescoConfig.ps1 refuses an id with upper-case letters, with the lower-case message", (r3_.returncode != 0, "lower case" in r3_.stderr + r3_.stdout, (Path(td) / "out3").exists()), (True, True, False))
 else:
     print("  [skip] no PowerShell found: Apply-FrescoConfig.ps1 not exercised")
 check("example config has all seven keys", sorted(json.loads((ROOT / "fresco_config.example.json").read_text(encoding="utf-8"))), sorted(PH))

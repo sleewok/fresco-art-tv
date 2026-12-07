@@ -219,7 +219,7 @@ Two scripts write starting values into the helpers. Helpers have no `initial:`, 
 
 | Script | What it does |
 | --- | --- |
-| `script.fresco_load_defaults` | Fills every setting: quiet window 1 on, 23:00 to 07:00; window 2 off, 13:00 to 15:00; stay on 15 minutes; lux low 10 and high 500; backlight minimum 0, maximum 100, normal 70; the art app ids; resume switch on; the takeover switches (HDMI 1 to 3 off, AV / Live TV on, apps off); sensor alerts on with battery low 20 %, critical 10 % and silent after 6 hours; it also calls `script.fresco_load_device_defaults`; and it resets the four internal alert "sent" times to 0 |
+| `script.fresco_load_defaults` | Fills every setting: quiet window 1 on, 23:00 to 07:00; window 2 off, 13:00 to 15:00; stay on 15 minutes; lux low 10 and high 500; backlight minimum 0, maximum 100, normal 70; the art app ids; resume switch on; the takeover switches (HDMI 1 to 3 off, AV / Live TV on, apps off); sensor alerts on with battery low 20 %, critical 10 % and silent after 6 hours; and it also calls `script.fresco_load_device_defaults`. It leaves the four internal alert "sent" times alone |
 | `script.fresco_load_device_defaults` | Writes only the eight device-setting text helpers (home screen ids, Gallery package and launch component, screensaver package, TV-input app id and read command, wake and sleep commands) with the onn Fresco's values. It touches nothing else and does not set `input_text.fresco_art_app_ids` |
 
 Neither script switches on the master switch, and neither touches `input_boolean.fresco_backlight_control_disabled`.
