@@ -216,7 +216,7 @@ How the input is found: the Remote entity reports app id `com.realtek.tv` while 
 
 ### Load defaults: what it overwrites
 
-The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), every Device setting except the custom launch command, and the four internal alert "sent" times (so a problem that is still open can alert again). It does not touch the master switch, the manual slider, "Backlight control DISABLED", the art method or the custom launch command.
+The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), and every Device setting except the custom launch command. It does not touch the master switch, the manual slider, "Backlight control DISABLED", the art method, the custom launch command or the four internal alert "sent" times.
 
 ---
 
