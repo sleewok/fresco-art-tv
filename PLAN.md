@@ -56,7 +56,7 @@ Home Assistant (HA) is the only hub.
 | TV on/off and foreground app | `media_player.your_tv_remote_player` (Android TV Remote). Reports `on`/`off`; `app_id` is the Android package. |
 | Key presses | `remote.your_tv_remote` |
 | Shell commands, wake/sleep, backlight | `media_player.your_tv_adb_player` (ADB). Its own `off` state is unreliable: it reads "off" on the home screen. It is only used as a fallback signal. |
-| Not used | `media_player.your_tv_cast_player` (Cast). It reads "off" while the TV plays an app. |
+| Historical, not used | The Cast media player. Early versions looked at it, but it reads "off" while the TV plays an app, so Cast is no longer used and no placeholder exists for it. |
 
 ## Phases
 
