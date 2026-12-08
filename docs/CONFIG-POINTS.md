@@ -40,7 +40,7 @@ Status tab, group "Device settings". All are `input_text` helpers with no `initi
 ## 3. Art method
 
 `input_select.fresco_art_method` (the "Art method" tile on the Control tab; the helper's own name is "Fresco art app"). Options, in this order (the first is the default for a new helper):
-- **Gallery app**: onn Fresco's Gallery. Uses the Gallery package and launch component above; the activity names inside it (`ImagePlayActivity`, `ArtistGalleryActivity`, `.ui.main.MainActivity`) and the Enter key sequence are fixed in the package. Only meaningful on a TV with that app.
+- **Gallery app**: onn Fresco's Gallery. Uses the Gallery package and launch component above; the activity names inside it (`ImagePlayActivity`, `.ui.main.MainActivity` and any `.ui.artist.` page: `ArtistCategoryActivity` and `ArtistFeaturedActivity` since Gallery 3.01, `ArtistGalleryActivity` before) and the Enter key sequence are fixed in the package. Only meaningful on a TV with that app.
 - **Screensaver**: HOME, then BACK one press at a time until `DreamActivity` is in front (verified on the TV this was built on). Needs the home screen ids and art ids to match your TV.
 - **Custom app**: runs `fresco_custom_launch_command`, then waits up to 20 s for the Remote entity to report an `app_id` in `fresco_art_app_ids`. Not run on a real TV yet.
 

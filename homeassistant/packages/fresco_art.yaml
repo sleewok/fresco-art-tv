@@ -892,7 +892,8 @@ script:
             # HA can't tell Gallery's screens apart (same app_id), but the TV can, so
             # each round asks the TV which screen is in front and takes one step:
             #   slideshow (ImagePlayActivity)          -> done
-            #   art page (ArtistGalleryActivity, Play focused), or
+            #   any .ui.artist. page (Gallery 3.x: ArtistCategoryActivity category grid,
+            #     ArtistFeaturedActivity image grid; 2.x: ArtistGalleryActivity), or
             #   Gallery dashboard (MainActivity)       -> Enter (DPAD_CENTER, over ADB)
             #   Gallery splash                         -> wait
             #   home screen (or any app, if takeover)  -> launch Gallery (Splash)
@@ -916,7 +917,7 @@ script:
                           {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
                           {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
                           {% if 'ImagePlayActivity' in r %}slideshow
-                          {% elif 'ArtistGalleryActivity' in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
+                          {% elif (gp ~ '/.ui.artist.') in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
                           {% elif (gp ~ '/') in r %}gallery_loading
                           {% elif home | select('in', r) | list | length > 0 %}home
                           {% elif (tvapp ~ '/') in r %}tv_input
@@ -958,12 +959,13 @@ script:
                                 seconds: 8
                   # Re-reads the last answer from the TV (the variables above are local
                   # to each round). Stops on the slideshow, on another app or input when not
-                  # taking over, or after 7 rounds (a full launch from an HDMI input needs 5).
+                  # taking over, or after 8 rounds (Gallery 3.01, 2026-12-08: dashboard, category grid,
+                  # image grid = 3 Enters, so a full launch from an HDMI input needs 6).
                   until: >-
                     {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
                     {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
                     {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
-                    {{ 'ImagePlayActivity' in r or repeat.index >= 7
+                    {{ 'ImagePlayActivity' in r or repeat.index >= 8
                        or ((gp ~ '/') not in r and not (home | select('in', r) | list | length > 0)
                            and not (takeover | default(false) | bool)) }}
               - if:

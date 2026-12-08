@@ -464,6 +464,9 @@ cases = {
     "com.mk.tv.gallery/.ui.ImagePlayActivity": "slideshow",
     "com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity": "gallery_page",
     "com.mk.tv.gallery/.ui.main.MainActivity": "gallery_page",
+    "com.mk.tv.gallery/.ui.artist.ArtistCategoryActivity": "gallery_page",   # Gallery 3.01
+    "com.mk.tv.gallery/.ui.artist.ArtistFeaturedActivity": "gallery_page",   # Gallery 3.01
+    "com.mk.tv.gallery/.ui.artist.ArtistCategoryDetailActivity": "gallery_page",
     "com.mk.tv.gallery/.ui.main.SplashActivity": "gallery_loading",
     "com.google.android.apps.tv.launcherx/.home.HomeActivity": "home",
     "com.realtek.tv/.MainActivity": "tv_input",
@@ -480,8 +483,8 @@ for act, idx, tko, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", 1, False
                             ("com.disney.disneyplus/x.PlaybackActivity", 1, True, "False"),   # motion-on: may take over
                             ("com.realtek.tv/.MainActivity", 1, False, "True"),                 # resume: never leaves an HDMI / AV input
                             ("com.realtek.tv/.MainActivity", 1, True, "False"),                 # takeover: HOME comes next
-                            ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", 6, False, "False"),
-                            ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", 7, False, "True")):  # round limit
+                            ("com.mk.tv.gallery/.ui.artist.ArtistFeaturedActivity", 7, False, "False"),
+                            ("com.mk.tv.gallery/.ui.artist.ArtistFeaturedActivity", 8, False, "True")):  # round limit
     got = render(until_t, {adb: State("idle", {"adb_response": R(act)})}, now, repeat={"index": idx}, takeover=tko)
     check(f"stop? {act.split('/')[-1]} round {idx} takeover={tko}", got, want)
 check("'Starting: Intent' reply after am start keeps going",

@@ -239,7 +239,7 @@ Then adjust the settings on the dashboard. What each one does is explained in [U
 
 | Method | What it does | Status |
 | --- | --- | --- |
-| **Gallery app** | The onn Fresco's Gallery app. Launches it from the home screen, then asks the TV which Gallery screen is in front before each step (up to 7 rounds) and presses Enter on the Gallery dashboard and on the art page until the slideshow plays: two Enters from a cold start, one if the TV is already on the art page. The activity names inside the app are fixed in the package | Verified on the Fresco. Only meaningful on a TV with that app |
+| **Gallery app** | The onn Fresco's Gallery app. Launches it from the home screen, then asks the TV which Gallery screen is in front before each step (up to 8 rounds) and presses Enter on the Gallery dashboard and its art pages until the slideshow plays: three Enters from a cold start since Gallery 3.01 (dashboard, category grid, image grid), fewer if the TV is already on one of those pages. The activity names inside the app are fixed in the package | Verified on the Fresco. Only meaningful on a TV with that app |
 | **Screensaver** | Presses HOME, then BACK one press at a time until the TV's screensaver (`DreamActivity`) is in front | Verified on the Fresco. Needs your TV's home-screen ids and art ids to match |
 | **Custom app** | Runs `input_text.fresco_custom_launch_command`, then waits up to 20 s for the Remote entity to report an `app_id` that is in `input_text.fresco_art_app_ids` | Written for other TVs; **not run on a real TV yet** |
 
