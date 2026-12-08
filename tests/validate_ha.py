@@ -510,10 +510,36 @@ check("start art: every art method logs a reason when it gives up", {m: len(v) >
 last_set = art_m["Gallery app"]["sequence"][-1]
 check("Gallery: the backlight is set directly after the confirmed slideshow (no second ADB check)",
       (last_set["action"], last_set["data"]["require_art"], last_set["data"]["mark"]), ("script.fresco_set_picture_backlight", False, True))
-check("Gallery: no slideshow -> log line and stop, backlight untouched", (art_m["Gallery app"]["sequence"][-2]["then"][-1] == {"stop": "no slideshow"},
-      render(art_m["Gallery app"]["sequence"][-2]["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": R("com.mk.tv.gallery/.ui.ImagePlayActivity")})}, now),
-      render(art_m["Gallery app"]["sequence"][-2]["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": R("com.netflix.ninja/.MainActivity")})}, now)),
+gseq = art_m["Gallery app"]["sequence"]
+noslide = next(x for x in gseq if x.get("if") and x["then"][-1] == {"stop": "no slideshow"})
+check("Gallery: no slideshow -> log line and stop, backlight untouched", (gseq.index(noslide) < len(gseq) - 1,
+      render(noslide["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": R("com.mk.tv.gallery/.ui.ImagePlayActivity")})}, now),
+      render(noslide["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": R("com.netflix.ninja/.MainActivity")})}, now)),
       (True, "False", "True"))
+# Gallery 3.01's auto power-off notice: after the slideshow is confirmed and before the backlight,
+# one ADB command presses Enter (YES) only if the last ShutOff log line is a fresh PROMPT_SHOW.
+prompt = gseq[gseq.index(noslide) + 1]
+pcmd = prompt["data"]["command"]
+check("Gallery: auto power-off notice step follows the slideshow check",
+      (prompt["action"], "PROMPT_SHOW" in pcmd, "input keyevent 23" in pcmd, "-lt 60" in pcmd), ("androidtv.adb_command", True, True, True))
+plog = gseq[gseq.index(noslide) + 2]
+check("Gallery: a YES press is logged",
+      (render(plog["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": "fresco_prompt_yes"})}, now),
+       render(plog["if"][0]["value_template"], {ADBE: State("idle", {"adb_response": ""})}, now), plog["then"][0]["action"]),
+      ("True", "False", "logbook.log"))
+import shutil, subprocess
+if shutil.which("sh"):
+    def run_prompt(line, age):
+        # Swap the TV-only commands for fakes; the shell logic is what is tested.
+        sh = pcmd.replace("sleep 2;", "").replace("logcat -d -v epoch -s ShutOff:* | tail -n 1", f"printf '%s' '{line}'") \
+                 .replace("$(date +%s)", str(1765233200 + age)).replace("input keyevent 23", "true")
+        return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
+    check("prompt shell: fresh PROMPT_SHOW -> YES; old one, other line or no log -> nothing",
+          (run_prompt("  1765233200.123  812  812 D ShutOff: PROMPT_SHOW page=ImagePlayActivity", 5),
+           run_prompt("  1765233200.123  812  812 D ShutOff: PROMPT_SHOW page=ImagePlayActivity", 300),
+           run_prompt("  1765233200.123  812  812 D ShutOff: SESSION side=Gallery", 5),
+           run_prompt("", 5)),
+          ("fresco_prompt_yes", "", "", ""))
 check("motion-on starts art with takeover", next(x for x in auto("Fresco - Motion On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], True)
 check("resume starts art without takeover", next(x for x in auto("Fresco - Resume Gallery On Power-On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], False)
 

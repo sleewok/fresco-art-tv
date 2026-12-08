@@ -979,6 +979,30 @@ script:
                       message: >-
                         Start art (Gallery{{ ', resume style' if not (takeover | default(false) | bool) else ', takeover' }}): no slideshow, stopped. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
                   - stop: no slideshow
+              # Gallery 3.01 (2026-12-08) opens a "Scheduled auto power-off is enabled ...
+              # temporarily disable it during playback?" Notice over the slideshow, with YES
+              # focused. topResumedActivity still reads ImagePlayActivity under it, so the
+              # TV's log is the only sign: Gallery logs "ShutOff: ... PROMPT_SHOW" when it
+              # opens it. If the last ShutOff line is that prompt and is under 60 s old, press
+              # Enter (= YES: the user chose to let Gallery pause the TV's auto power-off
+              # during art; HA's own off timer still turns the TV off). No prompt, no key.
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.your_tv_adb_player
+                data:
+                  command: >-
+                    sleep 2; L=$(logcat -d -v epoch -s ShutOff:* | tail -n 1);
+                    case "$L" in *PROMPT_SHOW*) set -- $L; T=${1%%.*};
+                    [ $(( $(date +%s) - T )) -lt 60 ] && input keyevent 23 && echo fresco_prompt_yes;; esac; true
+              - if:
+                  - condition: template
+                    value_template: "{{ 'fresco_prompt_yes' in (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string) }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: "Start art (Gallery): answered YES to Gallery's auto power-off notice"
               # Gallery has just applied its own stored slider value; the lux-driven level
               # replaces it (the last writer wins, and Gallery doesn't write again). The
               # slideshow was confirmed a moment ago, so the set script needs no second check.
