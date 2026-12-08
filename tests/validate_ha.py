@@ -531,15 +531,17 @@ import shutil, subprocess
 if shutil.which("sh"):
     def run_prompt(line, age):
         # Swap the TV-only commands for fakes; the shell logic is what is tested.
-        sh = pcmd.replace("sleep 2;", "").replace("logcat -d -v epoch -s ShutOff:* | tail -n 1", f"printf '%s' '{line}'") \
+        sh = pcmd.replace("sleep 2;", "").replace("logcat -d -v epoch -s ShutOff:*", f"printf '%s\\n' {line}") \
                  .replace("$(date +%s)", str(1765233200 + age)).replace("input keyevent 23", "true")
         return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
-    check("prompt shell: fresh PROMPT_SHOW -> YES; old one, other line or no log -> nothing",
-          (run_prompt("  1765233200.123  812  812 D ShutOff: PROMPT_SHOW page=ImagePlayActivity", 5),
-           run_prompt("  1765233200.123  812  812 D ShutOff: PROMPT_SHOW page=ImagePlayActivity", 300),
-           run_prompt("  1765233200.123  812  812 D ShutOff: SESSION side=Gallery", 5),
-           run_prompt("", 5)),
-          ("fresco_prompt_yes", "", "", ""))
+    q = lambda *ls: " ".join("'" + l + "'" for l in ls)
+    SHOW = "  1765233200.123  812  812 D ShutOff: PROMPT_SHOW page=ImagePlayActivity"
+    SKIP = "  1765233200.213  812  812 D ShutOff: RESTORE_SKIP side=Gallery"   # seen live after PROMPT_SHOW, 2026-12-08
+    YES = "  1765233203.000  812  812 D ShutOff: PROMPT_YES result=false"
+    check("prompt shell: fresh PROMPT_SHOW (even with later lines) -> YES; old, answered, other or no log -> nothing",
+          (run_prompt(q(SHOW), 5), run_prompt(q(SHOW, SKIP), 5), run_prompt(q(SHOW), 300),
+           run_prompt(q(SHOW, SKIP, YES), 5), run_prompt(q(SKIP), 5), run_prompt("''", 5)),
+          ("fresco_prompt_yes", "fresco_prompt_yes", "", "", "", ""))
 check("motion-on starts art with takeover", next(x for x in auto("Fresco - Motion On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], True)
 check("resume starts art without takeover", next(x for x in auto("Fresco - Resume Gallery On Power-On")["actions"] if x.get("action") == "script.fresco_start_art")["data"]["takeover"], False)
 

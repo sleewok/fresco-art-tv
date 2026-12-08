@@ -983,7 +983,9 @@ script:
               # temporarily disable it during playback?" Notice over the slideshow, with YES
               # focused. topResumedActivity still reads ImagePlayActivity under it, so the
               # TV's log is the only sign: Gallery logs "ShutOff: ... PROMPT_SHOW" when it
-              # opens it. If the last ShutOff line is that prompt and is under 60 s old, press
+              # opens it (followed at once by other ShutOff lines such as RESTORE_SKIP, so the
+              # last PROMPT_ line is read, not the last line; PROMPT_YES / _NO mean answered).
+              # If the last PROMPT_ line is PROMPT_SHOW and is under 60 s old, press
               # Enter (= YES: the user chose to let Gallery pause the TV's auto power-off
               # during art; HA's own off timer still turns the TV off). No prompt, no key.
               - action: androidtv.adb_command
@@ -991,7 +993,7 @@ script:
                   entity_id: media_player.your_tv_adb_player
                 data:
                   command: >-
-                    sleep 2; L=$(logcat -d -v epoch -s ShutOff:* | tail -n 1);
+                    sleep 2; L=$(logcat -d -v epoch -s ShutOff:* | tail -n 20 | grep PROMPT_ | tail -n 1);
                     case "$L" in *PROMPT_SHOW*) set -- $L; T=${1%%.*};
                     [ $(( $(date +%s) - T )) -lt 60 ] && input keyevent 23 && echo fresco_prompt_yes;; esac; true
               - if:
