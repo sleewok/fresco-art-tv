@@ -129,4 +129,4 @@ python -m venv .venv
 
 ## License
 
-The author has not chosen a license yet. There is no `LICENSE` file in the repository yet.
+MIT. See [LICENSE](LICENSE).
