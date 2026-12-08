@@ -892,7 +892,8 @@ script:
             # HA can't tell Gallery's screens apart (same app_id), but the TV can, so
             # each round asks the TV which screen is in front and takes one step:
             #   slideshow (ImagePlayActivity)          -> done
-            #   art page (ArtistGalleryActivity, Play focused), or
+            #   any .ui.artist. page (Gallery 3.x: ArtistCategoryActivity category grid,
+            #     ArtistFeaturedActivity image grid; 2.x: ArtistGalleryActivity), or
             #   Gallery dashboard (MainActivity)       -> Enter (DPAD_CENTER, over ADB)
             #   Gallery splash                         -> wait
             #   home screen (or any app, if takeover)  -> launch Gallery (Splash)
@@ -916,7 +917,7 @@ script:
                           {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
                           {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}{% set tvapp = states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv' %}
                           {% if 'ImagePlayActivity' in r %}slideshow
-                          {% elif 'ArtistGalleryActivity' in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
+                          {% elif (gp ~ '/.ui.artist.') in r or (gp ~ '/.ui.main.MainActivity') in r %}gallery_page
                           {% elif (gp ~ '/') in r %}gallery_loading
                           {% elif home | select('in', r) | list | length > 0 %}home
                           {% elif (tvapp ~ '/') in r %}tv_input
@@ -958,12 +959,13 @@ script:
                                 seconds: 8
                   # Re-reads the last answer from the TV (the variables above are local
                   # to each round). Stops on the slideshow, on another app or input when not
-                  # taking over, or after 7 rounds (a full launch from an HDMI input needs 5).
+                  # taking over, or after 8 rounds (Gallery 3.01, 2026-12-08: dashboard, category grid,
+                  # image grid = 3 Enters, so a full launch from an HDMI input needs 6).
                   until: >-
                     {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
                     {% set gp = states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery' %}
                     {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
-                    {{ 'ImagePlayActivity' in r or repeat.index >= 7
+                    {{ 'ImagePlayActivity' in r or repeat.index >= 8
                        or ((gp ~ '/') not in r and not (home | select('in', r) | list | length > 0)
                            and not (takeover | default(false) | bool)) }}
               - if:
@@ -977,6 +979,32 @@ script:
                       message: >-
                         Start art (Gallery{{ ', resume style' if not (takeover | default(false) | bool) else ', takeover' }}): no slideshow, stopped. In front: {{ (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string).strip()[:110] }}
                   - stop: no slideshow
+              # Gallery 3.01 (2026-12-08) opens a "Scheduled auto power-off is enabled ...
+              # temporarily disable it during playback?" Notice over the slideshow, with YES
+              # focused. topResumedActivity still reads ImagePlayActivity under it, so the
+              # TV's log is the only sign: Gallery logs "ShutOff: ... PROMPT_SHOW" when it
+              # opens it (followed at once by other ShutOff lines such as RESTORE_SKIP, so the
+              # last PROMPT_ line is read, not the last line; PROMPT_YES / _NO mean answered).
+              # If the last PROMPT_ line is PROMPT_SHOW and is under 60 s old, press
+              # Enter (= YES: the user chose to let Gallery pause the TV's auto power-off
+              # during art; HA's own off timer still turns the TV off). No prompt, no key.
+              - action: androidtv.adb_command
+                target:
+                  entity_id: media_player.your_tv_adb_player
+                data:
+                  command: >-
+                    sleep 2; L=$(logcat -d -v epoch -s ShutOff:* | tail -n 20 | grep PROMPT_ | tail -n 1);
+                    case "$L" in *PROMPT_SHOW*) set -- $L; T=${1%%.*};
+                    [ $(( $(date +%s) - T )) -lt 60 ] && input keyevent 23 && echo fresco_prompt_yes;; esac; true
+              - if:
+                  - condition: template
+                    value_template: "{{ 'fresco_prompt_yes' in (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string) }}"
+                then:
+                  - action: logbook.log
+                    data:
+                      name: Fresco
+                      entity_id: script.fresco_start_art
+                      message: "Start art (Gallery): answered YES to Gallery's auto power-off notice"
               # Gallery has just applied its own stored slider value; the lux-driven level
               # replaces it (the last writer wins, and Gallery doesn't write again). The
               # slideshow was confirmed a moment ago, so the set script needs no second check.
