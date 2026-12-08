@@ -13,6 +13,58 @@ A Home Assistant (HA) package that wakes an Android TV art display on motion, st
 - **Sensor-health alerts.** Offline, silent (nothing reported for hours) and low or critical battery, as a persistent notification and a phone push. They only watch and never touch the TV.
 - **A five-tab dashboard**, including a Debug tab with a button for every script and automation.
 
+## What to expect: the dashboard, tab by tab
+
+Everything is run from one five-tab Home Assistant dashboard called "Fresco art TV". It works on a phone too: the everyday controls come first.
+
+### Control: the everyday tab
+
+![Control tab](docs/screenshots/control.png)
+
+- One **master switch** stops everything that acts on the TV, so you can pause the automation at any time.
+- Choose the **art method** (Gallery app, Screensaver or Custom app) and nudge the **backlight** with a slider.
+- A **"Right now"** panel shows the TV, whether art is showing, motion, whether motion may wake the TV, and sensor health.
+- Change how long the TV **stays on after the room clears** with plus and minus buttons.
+- Gauges for **room light** and the **target backlight**.
+- **Per-input switches** decide whether motion may take over HDMI 1, 2 and 3, AV / Live TV, or an app that is in front.
+
+### Light and backlight: tune how bright the art looks
+
+![Light and backlight tab](docs/screenshots/light-and-backlight.png)
+
+- Set the **lux range** (dark end and bright end) and the **backlight range** it maps to. Brightness follows the room on a smooth log curve, day and night, with no schedule to maintain.
+- Set a **normal backlight** that is restored when art ends.
+- Switch backlight control **off** for a TV that is not Realtek.
+- **24-hour graphs** of room light, target backlight, motion and TV state show what the automation has been doing.
+
+### Quiet windows: no surprise wake-ups
+
+![Quiet windows tab](docs/screenshots/quiet-windows.png)
+
+- Two independent **windows** (a start and end time each) stop motion from turning the TV on. They can cross midnight.
+- A live **"Motion may turn TV on"** tile shows at a glance whether a window is active right now.
+- Quiet windows only block motion from waking the TV. They never turn it off or change the brightness.
+
+### Status: everything at a glance
+
+![Status tab](docs/screenshots/status.png)
+
+- A single **overview** of the TV, the detected input, art, motion, stay-on time, room light and backlight.
+- **48-hour history graphs.**
+- **Sensor-health alerts:** set the battery-low and battery-critical levels and how long the sensor may stay silent before you get a notification and a phone push.
+- **Device settings:** the app ids and commands for your TV, as text boxes. Leave one empty to use the built-in default.
+- **Load defaults** (behind a confirmation) to start from a sensible baseline.
+
+### Debug: test every part by hand
+
+![Debug tab](docs/screenshots/debug.png)
+
+- A **button for every script and automation**, so you can check each step without waiting for motion.
+- Read-only tests first: what is on screen, the current input, the current backlight.
+- Single TV actions: Wake, Sleep, HOME, BACK, Open Gallery.
+- A **3-hour logbook** ("What happened") that shows why art did or did not start.
+- Buttons that change power or push to your phone ask for confirmation first.
+
 ## Supported and tested hardware
 
 **Tested on the onn Fresco R10G only**, with a Sonoff SNZB-03PR2 sensor on Zigbee (ZHA). Other Android TVs may work with the "Screensaver" or "Custom app" art methods, but that is untested. The backlight control needs a Realtek TV (`scripts/Test-BacklightSupport.ps1` checks). Power-state behaviour (sleep, wake) is TV dependent; on the Fresco the TV's Energy mode must be set to "Increased" or wake from sleep fails (see [docs/SETUP.md](docs/SETUP.md), section 2.4). Deep sleep and wake may be unreliable on other TVs.
