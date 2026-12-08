@@ -47,7 +47,9 @@ Everything is run from one five-tab Home Assistant dashboard called "Fresco art 
 
 ### Status: everything at a glance
 
-![Status tab](docs/screenshots/status.png)
+[![Status tab (top part; click for the whole tab)](docs/screenshots/status-preview.png)](docs/screenshots/status.png)
+
+*Top of the tab only. Click the picture to see the whole tab.*
 
 - A single **overview** of the TV, the detected input, art, motion, stay-on time, room light and backlight.
 - **48-hour history graphs.**
@@ -57,7 +59,9 @@ Everything is run from one five-tab Home Assistant dashboard called "Fresco art 
 
 ### Debug: test every part by hand
 
-![Debug tab](docs/screenshots/debug.png)
+[![Debug tab (top part; click for the whole tab)](docs/screenshots/debug-preview.png)](docs/screenshots/debug.png)
+
+*Top of the tab only. Click the picture to see the whole tab.*
 
 - A **button for every script and automation**, so you can check each step without waiting for motion.
 - Read-only tests first: what is on screen, the current input, the current backlight.
