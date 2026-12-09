@@ -51,3 +51,7 @@ Full measured curve (slider -> `halVal`, out of 255): 20 -> 61, 30 -> 76, 40 -> 
   - with Gallery's art page in front instead of the slideshow, the on-TV check sent no keys at all.
 - **Leaving the slideshow hands the backlight back to the TV's own picture setting.** The log showed `input=70, halVal=18` when BACK left the slideshow. The Gallery slider only applies while the slideshow runs, and each new slideshow start re-applies the slider's stored value.
 - **The slider value survives a Gallery relaunch and a TV reboot.** After a reboot and a fresh start, the next run started from 35.
+
+## Learning mode reads the picture backlight every 5 minutes (2026-12-09)
+- Until now HA never read the TV's backlight on its own: `script.fresco_read_backlight` ran only from the dashboard button. Learning mode adds `script.fresco_learn_check`, run every 5 minutes by `automation.fresco_learning_poll` while `input_boolean.fresco_learning_enabled` is on. It uses the same `fresco.Pq -1` read (about 2.5 s) and compares the answer with `input_number.fresco_last_set_backlight`, the level the set script last confirmed.
+- Gallery re-applies its own slider at each slideshow start and the TV returns to its own value when Gallery's slideshow ends, so the check ignores anything within 45 s of HA's last write and runs only with art in front.

@@ -85,6 +85,9 @@ The everyday tab.
 | Art method | `input_select.fresco_art_method` (its helper name is "Fresco art app"): Gallery app, Screensaver, Custom app. The change applies the next time art starts. | See section 3 |
 | Backlight now (sets the TV at once) | `input_number.fresco_manual_backlight`, 0 to 100. Moving it sets the TV's picture backlight after 2 s, under any app. The lux-driven apply may overwrite it later when the target level changes. | Any |
 | Read backlight from TV into the slider | Reads the TV's current backlight into the slider without changing the TV. | Use after changing the backlight on the TV itself |
+| Learn backlight | `input_boolean.fresco_learning_enabled`. On: changes you make to the backlight while art is showing become keyframes (see "Learning mode" in section 3). Switches itself off after 2 hours and when HA starts. | Off, except while teaching |
+| Last learned / Learning status | Read-only lines: what the last learning action was (kept across restarts), and what the 5-minute check is doing. | |
+| Undo last keyframe change | `script.fresco_learn_undo`. One level: undoes the last learn, forget or clear. | |
 | Resume Gallery when TV turns on | `input_boolean.fresco_resume_enabled`. Off disables resume (section 3). | On (default) |
 
 **Right now** (read-only, except the last tile)
@@ -113,6 +116,10 @@ The everyday tab.
 | Backlight control DISABLED (turn on if this is not a Realtek TV) | `input_boolean.fresco_backlight_control_disabled`. On: the TV's backlight is never read or set. Off (default): backlight control on. |
 | Backlight now (sets the TV at once) | Same slider as on Control |
 | Read backlight from TV into the slider | Same button as on Control |
+| Learning (switch, last learned, status, Undo) | Same as on Control |
+| Forget the keyframe nearest the current light | `script.fresco_learn_forget_nearest`. Removes the one saved keyframe whose room light is closest to now. |
+| Clear ALL keyframes | `script.fresco_learn_clear`, with a confirmation. Undo brings them back once. |
+| Learned keyframes | A table of the saved points (room light, backlight) and what the target is now. |
 | Normal backlight (outside art) | `input_number.fresco_normal_backlight`, default 70. Put back after art; also the level used while the light sensor is unavailable. Changing it does not move the TV by itself. |
 | Lux low | Room light at or below this gives the minimum backlight. Default 10 |
 | Lux high | Room light at or above this gives the maximum backlight. Default 500 |
@@ -184,6 +191,10 @@ The TV's picture backlight (Settings > Picture > Backlight, 0 to 100) is set by 
 The panel at backlight 0 is not dark: on the TV this was built on slider 0 gave about 20 % light output (BACKLIGHT-NOTES.md). Raise "Min backlight" if the art looks too dark in a dim room.
 
 **Normal backlight and restore.** Art levels change the same setting the TV uses for everything, and the TV keeps it. So after art, the "normal backlight" is put back: about 20 s after the foreground app changes or the TV turns on, if "Backlight is at an art level" is on, art is no longer in front and art is not starting. It does not run while the TV is off, so after a timed shutdown from art the panel keeps the art level until the TV is next on and not showing art.
+
+**Learning mode.** Switch on "Learn backlight", then set the backlight the way you want it while art is showing: the "Backlight now" slider, Gallery's own slider, or Settings > Picture > Backlight on the TV. Every 5 minutes HA reads the TV's backlight. If it is more than 1 away from the level HA last set (not from a fresh run of the curve, so a drifting room light is never mistaken for you), HA looks again 20 s later and, if it is the same and the room light is steady, saves a **keyframe**: the smoothed room light and the level. The dashboard slider is saved at once. Nothing is saved unless art is in front and HA set an art level at least 45 s earlier, so Gallery re-applying its own slider at the start of a slideshow, or a start in progress, is ignored. The switch turns itself off after 2 hours and when HA starts, so a stray remote press later never trains the TV.
+
+Keyframes are stored in `input_text.fresco_learned_keyframes` (`lux:level;lux:level`, at most 20, kept across restarts) and are used whether or not learning is on. Each keyframe is a correction to the curve: its level minus what the curve gives at its lux. Corrections are blended smoothly over the logarithm of the lux between keyframes, held flat beyond the first and last, and added to the curve, so every keyframe is reproduced exactly and the curve's shape is kept everywhere else. With one keyframe the whole curve shifts. With keyframes the level is rounded to 1 instead of 5 and may go below "Min backlight" or above "Max backlight" (always 0 to 100). A new keyframe within about 16 % of an existing one's lux replaces it. Undo restores the list as it was before the last learn, forget or clear (one level); "Forget" removes the keyframe nearest the current light; "Clear ALL" empties the list. HA only writes a level to the TV when it differs from the last one by 3 or more.
 
 **Manual slider.** "Backlight now" sets the TV within a few seconds. If the TV is showing art, the level counts as an art level (the normal level is restored afterwards); otherwise it simply stays. The lux-driven apply can overwrite it whenever the target level changes.
 
