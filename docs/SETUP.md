@@ -313,6 +313,8 @@ Avoid while testing: "Load defaults" again (overwrites your settings), the "Forc
 3. Copy the configured package over `<config>/packages/fresco_art.yaml`.
 4. Check configuration, then reload Automations, Scripts, Template entities and the input helpers, or restart (the maintenance steps in [PLAN.md](../PLAN.md)). Restart if a new helper was added.
 5. Paste the new configured dashboard into the Raw configuration editor.
+
+   Steps 2 to 4 and the clipboard copy for step 5 can be done in one command with `scripts\Deploy-Fresco.ps1` (options in its header: the HA config path and URL go in `fresco_config.json`, the API token in `$env:FRESCO_HA_TOKEN`).
 6. Your settings are kept (helpers have no `initial:`). Do **not** run `script.fresco_load_defaults` again unless you want to overwrite them. If the update adds new device helpers, empty ones use their defaults; `script.fresco_load_device_defaults` writes them out and leaves every other setting alone.
 
 ## 12. Uninstall
