@@ -1116,7 +1116,8 @@ views:
               **Apply lux-driven backlight.** Sends "Target backlight" to the TV, but only
               while Gallery's slideshow or the screensaver is in front; otherwise it does
               nothing. Normally runs 10 s after the target changes, and at the end of
-              start art.
+              start art. This button skips the "less than 3 from the last set" check that
+              the automatic run has (it never skips a target at 0, 100, min or max).
           - type: tile
             entity: script.fresco_apply_brightness
             name: Apply lux-driven backlight (only while art is in front)
@@ -1127,6 +1128,8 @@ views:
             tap_action:
               action: perform-action
               perform_action: script.fresco_apply_brightness
+              data:
+                force: true
             vertical: false
             grid_options:
               columns: full

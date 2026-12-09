@@ -1816,7 +1816,7 @@ def rec_text(lux, lvl, old):
 check("record into an empty list", rec_text(100, 45, ""), "100:45")
 check("record into 'unknown'", rec_text(100, 45, "unknown"), "100:45")
 check("record keeps the list sorted by lux (insert in the middle)", rec_text(50, 30, "20:10;100:45"), "20:10;50:30;100:45")
-check("record keeps the list sorted (insert at the start)", rec_text(5, 0, "20:10;100:45"), "5.0:0;20:10;100:45")
+check("record keeps the list sorted (insert at the start)", rec_text(5, 0, "20:10;100:45"), "5:0;20:10;100:45")
 check("record within 15% of an existing point replaces it", rec_text(105, 50, "20:10;100:45"), "20:10;105:50")
 check("record 25% away adds a new point", rec_text(125, 50, "20:10;100:45"), "20:10;100:45;125:50")
 check("record just inside the near rule (ln 1.16 = 0.148) replaces", rec_text(116, 50, "100:45"), "116:50")
@@ -1825,10 +1825,10 @@ check("lux below 10 is kept with one decimal", rec_text(4.26, 12, "100:45"), "4.
 twenty = ";".join(f"{int(10 * 1.5 ** i)}:{10 + i}" for i in range(20))
 out20 = rec_text(40, 99, twenty)
 check("record with 20 points replaces the nearest, never adds a 21st", (len(out20.split(";")), "99" in out20), (20, True))
-check("the saved text never exceeds the helper's 255 characters (20 points of the longest kind)",
+check("the saved text never exceeds the helper's 250 characters (20 points of the longest kind)",
       len(";".join(f"{100000 - i * 1000}:100" for i in range(20))) <= a["input_text"]["fresco_learned_keyframes"]["max"], True)
 check("record malformed old text: bad pairs dropped", rec_text(100, 45, "x;5:;20:10"), "20:10;100:45")
-check("keyframe helpers: text max 255 for text and undo snapshot", (a["input_text"]["fresco_learned_keyframes"]["max"], a["input_text"]["fresco_learned_keyframes_prev"]["max"]), (255, 255))
+check("keyframe helpers: text max 250 so the undo snapshot ('=' + text) fits the 255 of the snapshot helper", (a["input_text"]["fresco_learned_keyframes"]["max"], a["input_text"]["fresco_learned_keyframes_prev"]["max"]), (250, 255))
 check("record snapshots before it writes, and writes the last-set and the last-change line",
       [x["target"]["entity_id"] for x in rec["sequence"] if x.get("action") in ("input_text.set_value", "input_number.set_value")],
       ["input_text.fresco_learned_keyframes_prev", "input_text.fresco_learned_keyframes", "input_number.fresco_last_set_backlight", "input_text.fresco_learn_last"])
@@ -1877,18 +1877,24 @@ check("last-set value is the helper's reply, at most 100", (render(succ[1]["data
 dead = a["script"]["fresco_apply_brightness"]["sequence"][0]["value_template"]
 
 
-def deadband(last, tgt):
-    return render(dead, {"input_number.fresco_last_set_backlight": State(last), "sensor.fresco_backlight_level": State(tgt)}, at(12, 0))
+def deadband(last, tgt, force=None, mn="0", mx="100"):
+    st = {"input_number.fresco_last_set_backlight": State(last), "sensor.fresco_backlight_level": State(tgt),
+          "input_number.fresco_backlight_min": State(mn), "input_number.fresco_backlight_max": State(mx)}
+    return render(dead, st, at(12, 0), **({} if force is None else {"force": force}))
 
 
 check("apply deadband: last-set unknown (-1) applies", deadband("-1", "40"), "True")
 check("apply deadband: change of 2 is skipped", (deadband("40", "42"), deadband("40", "38")), ("False", "False"))
 check("apply deadband: change of 3 or more applies (and 5, the old step, always does)", (deadband("40", "43"), deadband("40", "35"), deadband("70", "75")), ("True", "True", "True"))
 check("apply deadband: unset helper (unknown) applies", deadband("unknown", "40"), "True")
+check("apply deadband: end stops always go through (98 -> 100, 2 -> 0)", (deadband("98", "100"), deadband("2", "0"), deadband("100", "100")), ("True", "True", "False"))
+check("apply deadband: custom min / max are end stops too (28 -> 30 at min 30, 82 -> 80 at max 80)", (deadband("28", "30", mn="30"), deadband("82", "80", mx="80")), ("True", "True"))
+check("apply deadband: force skips the check", (deadband("40", "41", force=True), deadband("40", "41", force=False)), ("True", "False"))
+check("Debug apply button passes force", yaml.safe_dump(dd).count("force: true") >= 1, True)
 
 # the check script
 lc = a["script"]["fresco_learn_check"]
-gate = lc["sequence"][0]["value_template"]
+gate = lc["sequence"][0]["if"][0]["value_template"]  # true = blocked
 GST = {"input_boolean.fresco_learning_enabled": State("on"), "input_boolean.fresco_automation_enabled": State("on"),
        "input_boolean.fresco_backlight_control_disabled": State("off"), "input_boolean.fresco_backlight_overridden": State("on"),
        "script.fresco_start_art": State("off"), "script.fresco_set_picture_backlight": State("off", {"last_triggered": at(11, 55)}),
@@ -1902,7 +1908,7 @@ def gated(**ch):
     st = dict(GST)
     for k, v in ch.items():
         st[k.replace("__", ".")] = v
-    return render(gate, st, at(12, 0))
+    return "False" if render(gate, st, at(12, 0)) == "True" else "True"  # gate open?
 
 
 check("check gate: all conditions met passes", gated(), "True")
@@ -1936,6 +1942,19 @@ check("lux not steady: a lamp just came on / a shadow", (steady("300", "100"), s
 check("lux steady needs both sensors", (steady("unavailable", "100"), steady("100", "unavailable")), ("False", "False"))
 check("check: re-reads after 20 s before recording", any(x.get("delay", {}).get("seconds") == 20 for x in lc["sequence"]), True)
 check("check: records through fresco_learn_record with the second read", any(x.get("action") == "script.fresco_learn_record" and x["data"]["level"] == "{{ tv2 }}" for x in lc["sequence"]), True)
+gate_if = lc["sequence"][0]
+check("check: a closed gate sets the status ('Off' when learning is off, else 'Waiting for art to start') and stops",
+      (render(gate_if["then"][0]["data"]["value"], {"input_boolean.fresco_learning_enabled": State("off")}, at(12, 0)),
+       render(gate_if["then"][0]["data"]["value"], {"input_boolean.fresco_learning_enabled": State("on")}, at(12, 0)), "stop" in gate_if["then"][1]),
+      ("Off", "Waiting for art to start", True))
+check("check: every ADB call continues on error (a dropped connection must not raise every 5 minutes)",
+      [x.get("continue_on_error") for x in lc["sequence"] if x.get("action") == "androidtv.adb_command"], [True] * 4)
+check("check: art is asked again after the 20 s wait and must still be in front (with the flag on) before the second read",
+      [i for i, x in enumerate(lc["sequence"]) if x.get("delay")][0] < [i for i, x in enumerate(lc["sequence"]) if "variables" in x and "art2" in x["variables"]][0]
+      < [i for i, x in enumerate(lc["sequence"]) if "variables" in x and "tv2" in x["variables"]][0], True)
+art2_t = next(x for x in lc["sequence"] if "variables" in x and "art2" in x["variables"])["variables"]["art2"]
+check("check: art2 is true for the slideshow and the screensaver only",
+      [render(art2_t, {ADBE: RESP(act)}, at(12, 0)) for act in ("com.mk.tv.gallery/.ui.ImagePlayActivity", "android.service.dreams.DreamActivity", "com.netflix.ninja/.MainActivity")], ["True", "True", "False"])
 check("check script is single-run and silent on overlap", (lc["mode"], lc["max_exceeded"]), ("single", "silent"))
 diff = next(x for x in lc["sequence"] if "if" in x and "last < 0" in str(x["if"]))["if"][0]["value_template"]
 check("check: difference of 1 or less (or no last-set) is not a change, 2 or more is",

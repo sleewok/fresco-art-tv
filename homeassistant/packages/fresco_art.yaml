@@ -332,10 +332,11 @@ input_text:
   fresco_learned_keyframes:
     name: Fresco learned keyframes
     # Learned backlight points, "lux:level;lux:level" sorted by lux, e.g. 20:10;100:45.
-    # At most 20 points (255 characters is the most an input_text holds). Read by
+    # At most 20 points. 250 characters, not 255 (the most an input_text holds), so the undo
+    # snapshot ("=" plus this text) always fits in fresco_learned_keyframes_prev. Read by
     # sensor.fresco_backlight_level, written only by the fresco_learn_* scripts. Editing it
     # by hand works (bad pairs are ignored). No `initial:`, so it survives restarts.
-    max: 255
+    max: 250
   fresco_learned_keyframes_prev:
     name: Fresco learned keyframes (before the last change)
     # One-level undo: the keyframes as they were before the last record / forget / clear.
@@ -751,14 +752,24 @@ script:
     alias: Fresco - apply lux-driven backlight
     mode: queued
     max: 3
+    fields:
+      force:
+        description: Skip the deadband (the Debug tab button sets this)
+        default: false
+        selector:
+          boolean:
     sequence:
       # Deadband: with learned keyframes the target moves in steps of 1, so skip a change of
       # less than 3 from what HA last set (each write costs about 3 s of ADB time). Without
-      # keyframes targets move in steps of 5 and this never skips.
+      # keyframes targets move in steps of 5 and this never skips. A target at an end stop
+      # (0, 100, or the minimum / maximum backlight) always goes through, so the backlight is
+      # never left 1-2 short of it. force skips the check (Debug button).
       - condition: template
         value_template: >-
           {% set last = states('input_number.fresco_last_set_backlight') | float(-1) %}
-          {{ last < 0 or (states('sensor.fresco_backlight_level') | float(70) - last) | abs >= 3 }}
+          {% set tgt = states('sensor.fresco_backlight_level') | float(70) %}
+          {% set stops = [0, 100, states('input_number.fresco_backlight_min') | float(0), states('input_number.fresco_backlight_max') | float(100)] %}
+          {{ force | default(false) | bool or last < 0 or (tgt - last) | abs >= 3 or (tgt != last and tgt in stops) }}
       - action: script.fresco_set_picture_backlight
         data:
           level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
@@ -887,7 +898,7 @@ script:
               {%- set ns.out = ns.pts + [[lux, lvl]] -%}
             {%- endif -%}
             {%- for p in ns.out | sort(attribute='0') -%}
-              {%- set ns.s = ns.s ~ (';' if not loop.first else '') ~ (p[0] | round(0) | int if p[0] >= 10 else p[0] | round(1)) ~ ':' ~ p[1] -%}
+              {%- set ns.s = ns.s ~ (';' if not loop.first else '') ~ ((p[0] | round(0) | int | string) if p[0] >= 100 else ((p[0] | round(1) | string) | regex_replace('[.]0$', ''))) ~ ':' ~ p[1] -%}
             {%- endfor -%}
             {{- ns.s -}}
       - action: input_text.set_value
@@ -943,7 +954,7 @@ script:
               {%- if d < ns.bd -%}{%- set ns.bd = d -%}{%- set ns.best = loop.index0 -%}{%- endif -%}
             {%- endfor -%}
             {%- for p in ns.pts | sort(attribute='0') -%}
-              {%- set txt = (p[0] | round(0) | int if p[0] >= 10 else p[0] | round(1)) ~ ':' ~ p[1] -%}
+              {%- set txt = ((p[0] | round(0) | int | string) if p[0] >= 100 else ((p[0] | round(1) | string) | regex_replace('[.]0$', ''))) ~ ':' ~ p[1] -%}
               {%- if loop.index0 == ns.best -%}
                 {%- set ns.gone = txt -%}
               {%- else -%}
@@ -1041,22 +1052,30 @@ script:
     mode: single
     max_exceeded: silent
     sequence:
-      - condition: template
-        value_template: >-
-          {{ is_state('input_boolean.fresco_learning_enabled', 'on')
-             and is_state('input_boolean.fresco_automation_enabled', 'on')
-             and not is_state('input_boolean.fresco_backlight_control_disabled', 'on')
-             and is_state('input_boolean.fresco_backlight_overridden', 'on')
-             and is_state('script.fresco_start_art', 'off')
-             and is_state('script.fresco_set_picture_backlight', 'off')
-             and is_state('script.fresco_read_backlight', 'off')
-             and is_state('media_player.your_tv_remote_player', 'on')
-             and states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown']
-             and state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
-             and state_attr('automation.fresco_resume_gallery_on_power_on', 'current') | int(0) == 0
-             and state_attr('automation.fresco_apply_scheduled_backlight', 'current') | int(0) == 0
-             and (state_attr('script.fresco_set_picture_backlight', 'last_triggered') is none
-                  or (now() - state_attr('script.fresco_set_picture_backlight', 'last_triggered')).total_seconds() > 45) }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ not (is_state('input_boolean.fresco_learning_enabled', 'on')
+                 and is_state('input_boolean.fresco_automation_enabled', 'on')
+                 and not is_state('input_boolean.fresco_backlight_control_disabled', 'on')
+                 and is_state('input_boolean.fresco_backlight_overridden', 'on')
+                 and is_state('script.fresco_start_art', 'off')
+                 and is_state('script.fresco_set_picture_backlight', 'off')
+                 and is_state('script.fresco_read_backlight', 'off')
+                 and is_state('media_player.your_tv_remote_player', 'on')
+                 and states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown']
+                 and state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
+                 and state_attr('automation.fresco_resume_gallery_on_power_on', 'current') | int(0) == 0
+                 and state_attr('automation.fresco_apply_scheduled_backlight', 'current') | int(0) == 0
+                 and (state_attr('script.fresco_set_picture_backlight', 'last_triggered') is none
+                 or (now() - state_attr('script.fresco_set_picture_backlight', 'last_triggered')).total_seconds() > 45)) }}
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_status
+            data:
+              value: "{{ 'Off' if not is_state('input_boolean.fresco_learning_enabled', 'on') else 'Waiting for art to start' }}"
+          - stop: A learning gate is closed
       - variables:
           t0: "{{ now().timestamp() }}"
       - action: androidtv.adb_command
@@ -1064,6 +1083,7 @@ script:
           entity_id: media_player.your_tv_adb_player
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
+        continue_on_error: true
       - variables:
           art: >-
             {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
@@ -1084,6 +1104,7 @@ script:
         data:
           command: >-
             CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
+        continue_on_error: true
       - variables:
           tv1: >-
             {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
@@ -1114,12 +1135,26 @@ script:
       # Let a slider that is still being dragged settle, then read again.
       - delay:
           seconds: 20
+      # Art may have ended during the wait (the TV then settles on its own level): ask again.
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.your_tv_adb_player
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+        continue_on_error: true
+      - variables:
+          art2: >-
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+            {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
+      - condition: template
+        value_template: "{{ art2 and is_state('input_boolean.fresco_backlight_overridden', 'on') }}"
       - action: androidtv.adb_command
         target:
           entity_id: media_player.your_tv_adb_player
         data:
           command: >-
             CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
+        continue_on_error: true
       - variables:
           tv2: >-
             {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
