@@ -818,6 +818,24 @@ def custom_cards(o):
 
 check("dashboard: the only custom card is one apexcharts-card, on the Light tab",
       (list(custom_cards(dd)), list(custom_cards(views[1]))), (["custom:apexcharts-card"], ["custom:apexcharts-card"]))
+
+
+def find_custom(o):
+    if isinstance(o, dict):
+        if o.get("type") == "custom:apexcharts-card":
+            yield o
+        for v in o.values():
+            yield from find_custom(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from find_custom(v)
+
+
+chart = next(find_custom(dd))
+check("chart: four series from the curve sensor, every data_generator guards missing attributes and maps into the time span (start/end)",
+      ([x["entity"] for x in chart["series"]], all("|| []" in x["data_generator"] and "start.getTime()" in x["data_generator"] and "end.getTime()" in x["data_generator"] for x in chart["series"])),
+      (["sensor.fresco_backlight_curve"] * 4, True))
+check("chart: graph span 1 h, five ticks (one per decade of the 5-decade axis)", (chart["graph_span"], chart["apex_config"]["xaxis"]["tickAmount"]), ("1h", 5))
 check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
       sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
 pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))
@@ -2023,11 +2041,11 @@ def curve_attr(kf, lux="55.2", target="31", low="10", high="500", mn="0", mx="10
 
 
 cur, _ = curve_attr("")
-check("curve sensor: 30 points, first at 1 lx, last at 3 x lux high", (len(cur), cur[0][0], cur[-1][0]), (30, 1.0, 1500.0))
+check("curve sensor: 41 points on the chart's fixed 1 to 100000 lx axis, 8 per decade", (len(cur), cur[0][0], cur[-1][0], cur[8][0], cur[16][0]), (41, 1.0, 100000.0, 10.0, 100.0))
 check("curve sensor: without keyframes the learned curve equals the plain curve", all(r[1] == r[2] for r in cur), True)
 check("curve sensor: plain curve is 0 at/below lux low and 100 at/above lux high", ([r[1] for r in cur if r[0] <= 10][-1], [r[1] for r in cur if r[0] >= 500][0]), (0.0, 100.0))
 cur, st = curve_attr("20:10;100:45")
-check("curve sensor with keyframes: grid reaches 2 x the highest keyframe or 3 x lux high, whichever is larger", cur[-1][0], 1500.0)
+check("curve sensor with keyframes: same fixed grid", (len(cur), cur[-1][0]), (41, 100000.0))
 check("curve sensor: learned values stay 0-100 and agree with the level sensor to within rounding (+-1)",
       all(0 <= r[2] <= 100 and abs(r[2] - int(klevel(str(r[0]), "20:10;100:45"))) <= 1.0 for r in cur), True)
 check("curve sensor: learned differs from the plain curve", any(r[1] != r[2] for r in cur), True)
@@ -2039,7 +2057,7 @@ check("curve sensor: now is empty when the lux is unavailable", curve_attr("", l
 check("curve sensor state counts the usable keyframes", render(cv["state"], {"input_text.fresco_learned_keyframes": State("20:10;x;100:45")}, at(12, 0)), "2")
 check("curve sensor: no keyframes and a missing text helper both give an empty points list",
       (curve_attr("", name="points")[0], ast.literal_eval(render(cv["attributes"]["points"], {}, at(12, 0)))), ([], []))
-check("curve sensor: wide grid when a keyframe is above 3 x lux high", curve_attr("3000:60")[0][-1][0], 6000.0)
+check("curve sensor: grid does not depend on the keyframes", curve_attr("3000:60")[0][-1][0], 100000.0)
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

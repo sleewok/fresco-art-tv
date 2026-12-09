@@ -591,8 +591,8 @@ template:
   # -------------------------------------------------------------------------
   # Backlight curve, for the chart on the Light tab (apexcharts-card) and nothing else. The
   # state is the number of usable learned keyframes. Attributes:
-  #   curve   [[lux, plain curve, curve with keyframes], ...]  30 points on a log grid from 1 lx
-  #           to the larger of 3 x lux high and 2 x the highest keyframe
+  #   curve   [[lux, plain curve, curve with keyframes], ...]  41 points on a log grid from 1 lx
+  #           to 100000 lx (the chart's fixed 5 decades)
   #   points  [[lux, level], ...]  the keyframes
   #   now     [[smoothed lux, target level]]
   # The math is the same as sensor.fresco_backlight_level, which stays the single source of
@@ -651,9 +651,9 @@ template:
               {%- endif -%}
             {%- endfor -%}
             {%- set pts = ns.pts | sort(attribute='0') -%}
-            {%- set xmax = [hi * 3, ns.top * 2, 100] | max -%}
-            {%- for i in range(30) -%}
-              {%- set l = e ** ((xmax | log) * i / 29) -%}
+            {%- set xmax = 100000 -%}
+            {%- for i in range(41) -%}
+              {%- set l = e ** ((xmax | log) * i / 40) -%}
               {%- set base = curve(l, lo, hi, mn, mx) | float(0) -%}
               {%- set xl = l | log -%}
               {%- set ns.off = 0 -%}
