@@ -463,6 +463,60 @@ views:
         column_span: 2
         cards:
           - type: heading
+            heading: Backlight against room light
+            heading_style: title
+            icon: mdi:chart-bell-curve
+          - type: custom:apexcharts-card
+            # Needs the apexcharts-card custom card (HACS > Frontend). Without it only this
+            # card shows an error; everything else on the tab works. Data: the attributes of
+            # sensor.fresco_backlight_curve. The x axis is log10(lux), labelled in lux.
+            header:
+              show: true
+              title: Backlight against room light (learned curve, plain curve, keyframes, now)
+              show_states: false
+            chart_type: line
+            graph_span: 1h
+            apex_config:
+              chart:
+                height: 300
+              xaxis:
+                type: numeric
+                tickAmount: 5
+                title:
+                  text: Room light (lux, log scale)
+                labels:
+                  formatter: "EVAL:function(v){ return Math.round(Math.pow(10, v)); }"
+              yaxis:
+                min: 0
+                max: 100
+                title:
+                  text: Backlight (%)
+              stroke:
+                width: [3, 2, 0, 0]
+                dashArray: [0, 6, 0, 0]
+              markers:
+                size: [0, 0, 7, 9]
+              tooltip:
+                x:
+                  formatter: "EVAL:function(v){ return Math.round(Math.pow(10, v)) + ' lx'; }"
+            series:
+              - entity: sensor.fresco_backlight_curve
+                name: Learned curve
+                data_generator: |
+                  return entity.attributes.curve.map((p) => [Math.log10(p[0]), p[2]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Plain curve
+                data_generator: |
+                  return entity.attributes.curve.map((p) => [Math.log10(p[0]), p[1]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Keyframes
+                data_generator: |
+                  return entity.attributes.points.map((p) => [Math.log10(p[0]), p[1]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Now
+                data_generator: |
+                  return entity.attributes.now.map((p) => [Math.log10(p[0]), p[1]]);
+          - type: heading
             heading: Last 24 hours
             heading_style: title
             icon: mdi:chart-line

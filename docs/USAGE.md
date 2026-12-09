@@ -119,6 +119,7 @@ The everyday tab.
 | Learning (switch, last learned, status, Undo) | Same as on Control |
 | Forget the keyframe nearest the current light | `script.fresco_learn_forget_nearest`. Removes the one saved keyframe whose room light is closest to now. |
 | Clear ALL keyframes | `script.fresco_learn_clear`, with a confirmation. Undo brings them back once. |
+| Backlight against room light (chart) | Needs the ApexCharts Card from HACS. Learned curve, plain curve (dashed), your keyframes and the current light and target. Data from `sensor.fresco_backlight_curve`. |
 | Learned keyframes | A table of the saved points (room light, backlight) and what the target is now. |
 | Normal backlight (outside art) | `input_number.fresco_normal_backlight`, default 70. Put back after art; also the level used while the light sensor is unavailable. Changing it does not move the TV by itself. |
 | Lux low | Room light at or below this gives the minimum backlight. Default 10 |

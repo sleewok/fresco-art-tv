@@ -589,6 +589,92 @@ template:
           {%- endif -%}
 
   # -------------------------------------------------------------------------
+  # Backlight curve, for the chart on the Light tab (apexcharts-card) and nothing else. The
+  # state is the number of usable learned keyframes. Attributes:
+  #   curve   [[lux, plain curve, curve with keyframes], ...]  30 points on a log grid from 1 lx
+  #           to the larger of 3 x lux high and 2 x the highest keyframe
+  #   points  [[lux, level], ...]  the keyframes
+  #   now     [[smoothed lux, target level]]
+  # The math is the same as sensor.fresco_backlight_level, which stays the single source of
+  # the value sent to the TV; this one only draws.
+  # -------------------------------------------------------------------------
+  - sensor:
+      - name: Fresco backlight curve
+        unique_id: fresco_backlight_curve
+        state: >-
+          {%- set ns = namespace(n=0) -%}
+          {%- for p in states('input_text.fresco_learned_keyframes').split(';') -%}
+            {%- set kv = p.split(':') -%}
+            {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}{%- set ns.n = ns.n + 1 -%}{%- endif -%}
+          {%- endfor -%}
+          {{- ns.n -}}
+        attributes:
+          points: >-
+            {%- set ns = namespace(s=[]) -%}
+            {%- for p in states('input_text.fresco_learned_keyframes').split(';') -%}
+              {%- set kv = p.split(':') -%}
+              {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}
+                {%- set ns.s = ns.s + [[[kv[0] | float(1), 1] | max, [[kv[1] | float(0), 0] | max, 100] | min]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{- ns.s | sort(attribute='0') | list -}}
+          now: >-
+            {%- set raw = states('sensor.fresco_lux_smoothed') -%}
+            {%- set lv = states('sensor.fresco_backlight_level') -%}
+            {%- if raw | is_number and lv | is_number -%}
+              {{- [[[raw | float(1), 1] | max | round(1), lv | float(0)]] -}}
+            {%- else -%}
+              {{- [] -}}
+            {%- endif -%}
+          curve: >-
+            {%- macro curve(l, lo, hi, mn, mx) -%}
+              {%- set x = [l | float(1), 1] | max -%}
+              {%- if hi <= lo -%}
+                {%- set t = 1 if x >= hi else 0 -%}
+              {%- else -%}
+                {%- set t = [[(x | log - lo | log) / (hi | log - lo | log), 0] | max, 1] | min -%}
+              {%- endif -%}
+              {{- mn + (mx - mn) * t -}}
+            {%- endmacro -%}
+            {%- set lo = [states('input_number.fresco_lux_low') | float(10), 1] | max -%}
+            {%- set hi = [states('input_number.fresco_lux_high') | float(500), 1] | max -%}
+            {%- set mn = [[states('input_number.fresco_backlight_min') | float(0), 0] | max, 100] | min -%}
+            {%- set mx = [[states('input_number.fresco_backlight_max') | float(100), 0] | max, 100] | min -%}
+            {%- set ns = namespace(pts=[], rows=[], top=1, off=0) -%}
+            {%- for p in states('input_text.fresco_learned_keyframes').split(';') -%}
+              {%- set kv = p.split(':') -%}
+              {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}
+                {%- set kl = [kv[0] | float(1), 1] | max -%}
+                {%- set kb = [[kv[1] | float(0), 0] | max, 100] | min -%}
+                {%- set ns.pts = ns.pts + [[kl | log, kb - (curve(kl, lo, hi, mn, mx) | float(0))]] -%}
+                {%- if kl > ns.top -%}{%- set ns.top = kl -%}{%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set pts = ns.pts | sort(attribute='0') -%}
+            {%- set xmax = [hi * 3, ns.top * 2, 100] | max -%}
+            {%- for i in range(30) -%}
+              {%- set l = e ** ((xmax | log) * i / 29) -%}
+              {%- set base = curve(l, lo, hi, mn, mx) | float(0) -%}
+              {%- set xl = l | log -%}
+              {%- set ns.off = 0 -%}
+              {%- if pts | length > 0 -%}
+                {%- if xl <= pts[0][0] -%}
+                  {%- set ns.off = pts[0][1] -%}
+                {%- elif xl >= pts[-1][0] -%}
+                  {%- set ns.off = pts[-1][1] -%}
+                {%- else -%}
+                  {%- for j in range(pts | length - 1) -%}
+                    {%- if pts[j][0] <= xl and xl < pts[j + 1][0] -%}
+                      {%- set ns.off = pts[j][1] + (pts[j + 1][1] - pts[j][1]) * (xl - pts[j][0]) / (pts[j + 1][0] - pts[j][0]) -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- set ns.rows = ns.rows + [[l | round(1), base | round(1), [[base + ns.off, 0] | max, 100] | min | round(1)]] -%}
+            {%- endfor -%}
+            {{- ns.rows -}}
+
+  # -------------------------------------------------------------------------
   # Sensor health: one word for the motion/light sensor, most serious first.
   #   Offline          the light or the motion entity is unavailable (shown at once; the
   #                    alert waits 10 minutes)

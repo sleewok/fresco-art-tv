@@ -158,6 +158,7 @@ def render(src, store, now, **extra):
         as_datetime=lambda s: datetime.fromisoformat(s),
         as_local=lambda d: d.astimezone(TZ),
         none=None,
+        e=2.718281828459045,
     )
     g.update(extra)
     return env.from_string(src).render(**g).strip()
@@ -804,7 +805,19 @@ check("dashboard: exactly one button card, Load defaults, confirmed, at the end 
       (["script.fresco_load_defaults"], True, True))
 check("dashboard: load defaults is run from one card in the four everyday views",
       sum(1 for v in views[:4] for c in all_cards(v) if "fresco_load_defaults" in yaml.safe_dump(c)), 1)
-check("dashboard: custom cards are not used", [c["type"] for c in all_cards(dd) if str(c.get("type", "")).startswith("custom:")], [])
+def custom_cards(o):
+    if isinstance(o, dict):
+        if str(o.get("type", "")).startswith("custom:"):
+            yield o["type"]
+        for v in o.values():
+            yield from custom_cards(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from custom_cards(v)
+
+
+check("dashboard: the only custom card is one apexcharts-card, on the Light tab",
+      (list(custom_cards(dd)), list(custom_cards(views[1]))), (["custom:apexcharts-card"], ["custom:apexcharts-card"]))
 check("dashboard shows window enabled/start/end for both windows", sorted(e for e in used if "quiet" in e),
       sorted([f"input_boolean.fresco_quiet{n}_enabled" for n in (1, 2)] + [f"input_datetime.fresco_quiet{n}_{e}" for n in (1, 2) for e in ("start", "end")]))
 pk = set(re.findall(r"\b(?:input_\w+|sensor|binary_sensor|script|automation)\.fresco_\w+", ART_RAW))
@@ -1995,6 +2008,38 @@ kst = {"input_text.fresco_learned_keyframes": State("20:10;100:45"), "sensor.fre
 check("keyframe table card: rows for each point and the current target",
       render(kmd, kst, at(12, 0)).splitlines(), ["| Room light | Backlight |", "|---:|---:|", "| 20 lx | 10 % |", "| 100 lx | 45 % |", "", "", "Now: 55.2 lx gives a target of 31 %."])
 check("keyframe table card: empty list says so", "No keyframes yet" in render(kmd, {"input_text.fresco_learned_keyframes": State("")}, at(12, 0)), True)
+
+
+# curve sensor for the chart
+cv = next(e for g in a["template"] for e in g.get("sensor", []) if e["name"] == "Fresco backlight curve")
+
+
+def curve_attr(kf, lux="55.2", target="31", low="10", high="500", mn="0", mx="100", name="curve"):
+    st = {"sensor.fresco_lux_smoothed": State(lux), "sensor.fresco_backlight_level": State(target),
+          "input_number.fresco_lux_low": State(low), "input_number.fresco_lux_high": State(high),
+          "input_number.fresco_backlight_min": State(mn), "input_number.fresco_backlight_max": State(mx),
+          "input_text.fresco_learned_keyframes": State(kf)}
+    return ast.literal_eval(render(cv["attributes"][name], st, at(12, 0))), st
+
+
+cur, _ = curve_attr("")
+check("curve sensor: 30 points, first at 1 lx, last at 3 x lux high", (len(cur), cur[0][0], cur[-1][0]), (30, 1.0, 1500.0))
+check("curve sensor: without keyframes the learned curve equals the plain curve", all(r[1] == r[2] for r in cur), True)
+check("curve sensor: plain curve is 0 at/below lux low and 100 at/above lux high", ([r[1] for r in cur if r[0] <= 10][-1], [r[1] for r in cur if r[0] >= 500][0]), (0.0, 100.0))
+cur, st = curve_attr("20:10;100:45")
+check("curve sensor with keyframes: grid reaches 2 x the highest keyframe or 3 x lux high, whichever is larger", cur[-1][0], 1500.0)
+check("curve sensor: learned values stay 0-100 and agree with the level sensor to within rounding (+-1)",
+      all(0 <= r[2] <= 100 and abs(r[2] - int(klevel(str(r[0]), "20:10;100:45"))) <= 1.0 for r in cur), True)
+check("curve sensor: learned differs from the plain curve", any(r[1] != r[2] for r in cur), True)
+pts, _ = curve_attr("100:45;20:10;bad", name="points")
+check("curve sensor: points sorted, bad pairs dropped", pts, [[20.0, 10.0], [100.0, 45.0]])
+now_, _ = curve_attr("")
+check("curve sensor: now", curve_attr("", name="now")[0], [[55.2, 31.0]])
+check("curve sensor: now is empty when the lux is unavailable", curve_attr("", lux="unavailable", name="now")[0], [])
+check("curve sensor state counts the usable keyframes", render(cv["state"], {"input_text.fresco_learned_keyframes": State("20:10;x;100:45")}, at(12, 0)), "2")
+check("curve sensor: no keyframes and a missing text helper both give an empty points list",
+      (curve_attr("", name="points")[0], ast.literal_eval(render(cv["attributes"]["points"], {}, at(12, 0)))), ([], []))
+check("curve sensor: wide grid when a keyframe is above 3 x lux high", curve_attr("3000:60")[0][-1][0], 6000.0)
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)
