@@ -353,7 +353,7 @@ ok_if = next(x for x in sp["sequence"] if x.get("if") and "pq_reply" in x["if"][
 mark_act = next(x for x in ok_if["then"] if str(x.get("action", "")).startswith("input_boolean.turn_"))["action"]
 check("mark true -> flag on", render(mark_act, {}, at(12, 0), mark=True), "input_boolean.turn_on")
 check("mark false -> flag off", render(mark_act, {}, at(12, 0), mark=False), "input_boolean.turn_off")
-ap = a["script"]["fresco_apply_brightness"]["sequence"][0]
+ap = a["script"]["fresco_apply_brightness"]["sequence"][-1]
 check("scheduled apply needs art in front and marks the flag", (ap["action"], ap["data"]["require_art"], ap["data"]["mark"]),
       ("script.fresco_set_picture_backlight", True, True))
 for lvl in ("35", "0", "100"):
@@ -424,6 +424,7 @@ check("manual trigger watches the slider and ignores unavailable/unknown", (mt["
 check("manual set is not gated on the master switch", "input_boolean.fresco_automation_enabled" in yaml.safe_dump(ma["conditions"]), False)
 check("manual set ignored while the read script runs", any(isinstance(c, dict) and c.get("entity_id") == "script.fresco_read_backlight" and c.get("state") == "off" for c in ma["conditions"]), True)
 mcall = next(x for x in ma["actions"] if x.get("action") == "script.fresco_set_picture_backlight")
+art_front_t = next(x for x in ma["actions"] if "variables" in x and "art_front" in x["variables"])["variables"]["art_front"]
 check("manual calls the set script with require_art false", mcall["data"]["require_art"], False)
 class T:  # stand-in for trigger.to_state
     def __init__(self, s): self.state = s
@@ -434,8 +435,8 @@ for act, want in (("com.mk.tv.gallery/.ui.ImagePlayActivity", "True"),
                   ("com.mk.tv.gallery/.ui.artist.ArtistGalleryActivity", "False"),
                   ("com.google.android.apps.tv.launcherx/.home.HomeActivity", "False"),
                   ("com.netflix.ninja/.MainActivity", "False")):
-    check(f"manual mark for {act.split('/')[-1]}", render(mcall["data"]["mark"], {ADBE: RESP(act)}, at(12, 0)), want)
-check("manual mark false with no TV answer", render(mcall["data"]["mark"], {}, at(12, 0)), "False")
+    check(f"manual mark for {act.split('/')[-1]}", render(mcall["data"]["mark"], {ADBE: RESP(act)}, at(12, 0), art_front=render(art_front_t, {ADBE: RESP(act)}, at(12, 0))), want)
+check("manual mark false with no TV answer", render(mcall["data"]["mark"], {}, at(12, 0), art_front=render(art_front_t, {}, at(12, 0))), "False")
 check("manual asks the TV before setting", any(x.get("action") == "androidtv.adb_command" and "topResumedActivity" in x["data"]["command"] for x in ma["actions"]), True)
 rd = a["script"]["fresco_read_backlight"]["sequence"]
 check("read script uses -1 and writes only the slider", ("fresco.Pq -1" in next(x for x in rd if x.get("action") == "androidtv.adb_command")["data"]["command"],
@@ -901,13 +902,13 @@ dbg_taps = list(taps(dbg))
 by_action = {}
 for card, t in dbg_taps:
     by_action.setdefault(t["perform_action"], []).append((card, t))
-SCRIPTS_ON_TAB = {"script.fresco_" + n for n in ("start_art", "apply_brightness", "restore_backlight", "read_backlight", "load_defaults", "detect_input")} | {"script." + k for k in DSCR}
+SCRIPTS_ON_TAB = {"script.fresco_" + n for n in ("start_art", "apply_brightness", "restore_backlight", "read_backlight", "load_defaults", "detect_input", "learn_check")} | {"script." + k for k in DSCR}
 check("every script has a button on the Debug tab", sorted(SCRIPTS_ON_TAB - set(by_action)), [])
 check("fresco_start_art has both takeover variants", sorted(str(t["data"]["takeover"]) for _, t in by_action["script.fresco_start_art"]), ["False", "True"])
 AUTOS = ["automation.fresco_motion_on", "automation.fresco_off_after_stay_on_time", "automation.fresco_apply_scheduled_backlight",
          "automation.fresco_restore_normal_backlight_after_art", "automation.fresco_remember_gallery_at_shutdown",
          "automation.fresco_resume_gallery_on_power_on", "automation.fresco_set_manual_backlight", "automation.fresco_read_tv_input",
-         "automation.fresco_sensor_health_alert", "automation.fresco_sensor_health_recovery"]
+         "automation.fresco_sensor_health_alert", "automation.fresco_sensor_health_recovery", "automation.fresco_learning_poll"]
 trig = {}
 for card, t in by_action["automation.trigger"]:
     trig.setdefault(t["target"]["entity_id"], []).append(t["data"]["skip_condition"])
@@ -966,7 +967,7 @@ check("every procedure has a description (markdown) on the Debug tab",
                    "Set picture backlight to a test level", "Restore normal backlight", "Load defaults", "Motion on", "Off after stay-on time",
                    "Restore normal backlight after art", "Set manual backlight", "Remember Gallery at shutdown", "Resume Gallery on power-on",
                    "Wake TV", "Sleep TV", "HOME key", "Open Gallery", "The normal flow", "Traces", "Read TV input",
-                   "Send test alert", "Sensor health alert", "Sensor health recovery") if not any(f"**{w}" in c["content"] for c in md_dbg)], [])
+                   "Send test alert", "Sensor health alert", "Sensor health recovery", "Check the TV for a manual backlight change", "Learning poll") if not any(f"**{w}" in c["content"] for c in md_dbg)], [])
 check("Debug tab uses built-in cards only", sorted({c["type"] for c in all_cards(dbg)} - {"heading", "markdown", "tile", "entities", "logbook", "attribute", "simple-entity"}), [])
 check("Debug tab: only the load-defaults tile can overwrite settings",
       sorted(t["perform_action"] for _, t in dbg_taps if "load_defaults" in t["perform_action"]), ["script.fresco_load_defaults"])
@@ -1496,7 +1497,7 @@ for kind, items in (("script", a["script"]), ("automation", {x["id"]: x for x in
         if "fresco.Pq" in d_ or "vendor.rtk" in d_:
             users[f"{kind}.{k}"] = True
 check("only the set and read scripts run the Realtek helper (every other path reaches it through the set script and its gate)",
-      sorted(users), ["script.fresco_read_backlight", "script.fresco_set_picture_backlight"])
+      sorted(users), ["script.fresco_learn_check", "script.fresco_read_backlight", "script.fresco_set_picture_backlight"])
 check("start art reaches the backlight only through the set script",
       ("fresco.Pq" in yaml.safe_dump(a["script"]["fresco_start_art"]), "script.fresco_set_picture_backlight" in yaml.safe_dump(a["script"]["fresco_start_art"])), (False, True))
 check("motion-on, off timer and resume conditions do not depend on the backlight switch or flag",
@@ -1700,8 +1701,8 @@ for nm_, raw in (("package", ART_RAW), ("dashboard", DASH_RAW)):
 check("no entity id from outside the package other than the seven placeholders (and service names) in the package or dashboard", {k: sorted(v) for k, v in stray.items()}, {})
 
 # ---- device specifics sit in helpers or are labelled, not scattered as bare literals in actions
-check("the Realtek helper class and jar are named only in the two backlight scripts",
-      sorted(k for k, v in a["script"].items() if "vendor.rtk" in yaml.safe_dump(v)), ["fresco_read_backlight", "fresco_set_picture_backlight"])
+check("the Realtek helper class and jar are named only in the backlight scripts (set, read, and the learning check, which carries the same gate)",
+      sorted(k for k, v in a["script"].items() if "vendor.rtk" in yaml.safe_dump(v)), ["fresco_learn_check", "fresco_read_backlight", "fresco_set_picture_backlight"])
 check("no automation or template names a vendor package directly except through a fallback expression with its helper",
       [x["id"] for x in a["automation"] if re.search(r"'com\.(mk|realtek)\.[a-z.]+'", yaml.safe_dump(x)) and "input_text.fresco_" not in yaml.safe_dump(x)], [])
 
@@ -1763,6 +1764,218 @@ check("lists every script under scripts/ that takes a parameter",
       [f.name for f in (ROOT / "scripts").glob("*.ps1") if f.name != "Common.ps1" and f.name not in CP], [])
 check("the documented defaults match the defaults script (device helpers)",
       [(k, v) for k, v in {s_["target"]["entity_id"].split(".")[1]: s_["data"]["value"] for s_ in a["script"]["fresco_load_device_defaults"]["sequence"]}.items() if f"`{v}`" not in CP], [])
+
+
+# ---------------------------------------------------------------- 3q. Learning mode (keyframes)
+print("\n3q. Learning mode: keyframes, interpolation, record / forget / undo, the poll")
+
+
+def klevel(lux, kf, **kw):
+    low, high, mn, mx, normal = (kw.get(k, d) for k, d in (("low", "10"), ("high", "500"), ("mn", "0"), ("mx", "100"), ("normal", "70")))
+    st = {"sensor.fresco_lux_smoothed": State(lux), "input_number.fresco_lux_low": State(low),
+          "input_number.fresco_lux_high": State(high), "input_number.fresco_backlight_min": State(mn),
+          "input_number.fresco_backlight_max": State(mx), "input_number.fresco_normal_backlight": State(normal),
+          "input_text.fresco_learned_keyframes": State(kf)}
+    return render(lvl_t, st, at(12, 0))
+
+
+for kf in ("", "unknown", "unavailable", "garbage", ";;", "5:", ":5", "a:b", "1:2:3"):
+    check(f"no usable keyframes ({kf!r}): same as the plain curve (rounded to 5)",
+          [klevel(str(v), kf) for v in (0, 10, 20, 50, 100, 300, 500)], [level(str(v)) for v in (0, 10, 20, 50, 100, 300, 500)])
+check("a keyframe is reproduced exactly (100 lx -> 45)", klevel("100", "100:45"), "45")
+check("one keyframe shifts the whole curve (50 lx: curve 41.1 + offset -13.9)", klevel("50", "100:45"), "27")
+check("one keyframe: offset is held below it", klevel("20", "100:45"), "4")
+check("one keyframe: offset is held above it (curve 100 - 13.9)", klevel("500", "100:45"), "86")
+check("two keyframes: exact at the first", klevel("20", "20:10;100:45"), "10")
+check("two keyframes: exact at the second", klevel("100", "20:10;100:45"), "45")
+check("two keyframes: worked example from the plan, 50 lx -> 30", klevel("50", "20:10;100:45"), "30")
+check("keyframes may be listed unsorted", klevel("50", "100:45;20:10"), "30")
+check("a bad pair between good ones is skipped", klevel("50", "20:10;oops;100:45;3"), "30")
+check("learned value below the minimum is allowed (min 30, keyframe 5)", klevel("100", "100:5", mn="30"), "5")
+check("learned value above 100 is clamped", klevel("100", "100:250"), "100")
+check("negative learned value is clamped to 0", klevel("100", "100:-20"), "0")
+check("keyframe still exact after editing low/high/min/max (100 lx -> 45)",
+      [klevel("100", "100:45", low="5", high="2000", mn="20", mx="90"), klevel("100", "100:45", low="50", high="300")], ["45", "45"])
+check("keyframe lux below 1 is held at 1", klevel("1", "0.2:33"), "33")
+check("lux sensor unavailable -> normal backlight even with keyframes", klevel("unavailable", "100:45"), "70")
+check("with keyframes the level is rounded to 1 (not 5)", len({klevel(str(v), "20:10;100:45") for v in range(20, 100)}) > 16, True)
+check("level stays within 0-100 for any lux with keyframes", all(0 <= int(klevel(str(v), "5:0;40:100;900:3")) <= 100 for v in range(0, 3000, 13)), True)
+check("duplicate lux in the text does not divide by zero", klevel("30", "20:10;20:40;100:45") in {str(i) for i in range(0, 101)}, True)
+
+# record
+rec = a["script"]["fresco_learn_record"]
+check("record: queued, max 3", (rec["mode"], rec["max"]), ("queued", 3))
+rvars = [x["variables"] for x in rec["sequence"] if "variables" in x]
+new_t = rvars[1]["new_text"]
+
+
+def rec_text(lux, lvl, old):
+    return render(new_t, {}, at(12, 0), lux=float(lux), lvl=lvl, old=old)
+
+
+check("record into an empty list", rec_text(100, 45, ""), "100:45")
+check("record into 'unknown'", rec_text(100, 45, "unknown"), "100:45")
+check("record keeps the list sorted by lux (insert in the middle)", rec_text(50, 30, "20:10;100:45"), "20:10;50:30;100:45")
+check("record keeps the list sorted (insert at the start)", rec_text(5, 0, "20:10;100:45"), "5.0:0;20:10;100:45")
+check("record within 15% of an existing point replaces it", rec_text(105, 50, "20:10;100:45"), "20:10;105:50")
+check("record 25% away adds a new point", rec_text(125, 50, "20:10;100:45"), "20:10;100:45;125:50")
+check("record just inside the near rule (ln 1.16 = 0.148) replaces", rec_text(116, 50, "100:45"), "116:50")
+check("record just outside (ln 1.17 = 0.157) adds", rec_text(117, 50, "100:45"), "100:45;117:50")
+check("lux below 10 is kept with one decimal", rec_text(4.26, 12, "100:45"), "4.3:12;100:45")
+twenty = ";".join(f"{int(10 * 1.5 ** i)}:{10 + i}" for i in range(20))
+out20 = rec_text(40, 99, twenty)
+check("record with 20 points replaces the nearest, never adds a 21st", (len(out20.split(";")), "99" in out20), (20, True))
+check("the saved text never exceeds the helper's 255 characters (20 points of the longest kind)",
+      len(";".join(f"{100000 - i * 1000}:100" for i in range(20))) <= a["input_text"]["fresco_learned_keyframes"]["max"], True)
+check("record malformed old text: bad pairs dropped", rec_text(100, 45, "x;5:;20:10"), "20:10;100:45")
+check("keyframe helpers: text max 255 for text and undo snapshot", (a["input_text"]["fresco_learned_keyframes"]["max"], a["input_text"]["fresco_learned_keyframes_prev"]["max"]), (255, 255))
+check("record snapshots before it writes, and writes the last-set and the last-change line",
+      [x["target"]["entity_id"] for x in rec["sequence"] if x.get("action") in ("input_text.set_value", "input_number.set_value")],
+      ["input_text.fresco_learned_keyframes_prev", "input_text.fresco_learned_keyframes", "input_number.fresco_last_set_backlight", "input_text.fresco_learn_last"])
+check("record never touches the TV", "adb_command" in yaml.safe_dump(rec) or "set_picture_backlight" in yaml.safe_dump(rec), False)
+check("record needs a numeric smoothed lux", "is_number" in rec["sequence"][0]["value_template"], True)
+check("learn last line text", render(next(x for x in rec["sequence"] if x.get("target", {}).get("entity_id") == "input_text.fresco_learn_last")["data"]["value"], {}, at(14, 32), lvl=45, lux=100.0), "Learned 45 at 100 lx, 14:32")
+check("learn last line text, dark room", render(next(x for x in rec["sequence"] if x.get("target", {}).get("entity_id") == "input_text.fresco_learn_last")["data"]["value"], {}, at(9, 5), lvl=5, lux=3.46), "Learned 5 at 3.5 lx, 09:05")
+check("snapshot is stored with a leading '='", next(x for x in rec["sequence"] if x.get("target", {}).get("entity_id") == "input_text.fresco_learned_keyframes_prev")["data"]["value"].startswith("="), True)
+
+# forget nearest
+fg = a["script"]["fresco_learn_forget_nearest"]
+res_t = next(x for x in fg["sequence"] if "variables" in x and "res" in x["variables"])["variables"]["res"]
+
+
+def forget(lux, old):
+    r = render(res_t, {}, at(12, 0), lux=float(lux), old=old)
+    return r.split("|")[0], r.split("|")[1]
+
+
+check("forget removes the nearest in log-lux", forget(60, "20:10;50:30;100:45"), ("50:30", "20:10;100:45"))
+check("forget at a lux far above removes the top point", forget(900, "20:10;50:30;100:45"), ("100:45", "20:10;50:30"))
+check("forget the only point leaves an empty list", forget(100, "100:45"), ("100:45", ""))
+check("forget with nothing saved finds nothing", forget(100, ""), ("", ""))
+check("forget stops when there is nothing to forget", any("gone != ''" in str(x.get("value_template", "")) for x in fg["sequence"]), True)
+
+# undo / clear
+ud = a["script"]["fresco_learn_undo"]
+undo_if = next(x for x in ud["sequence"] if "if" in x)
+check("undo restores text after the '=' and empties the snapshot",
+      (render(undo_if["then"][0]["data"]["value"], {}, at(12, 0), prev="=20:10;100:45"), render(undo_if["then"][0]["data"]["value"], {}, at(12, 0), prev="="),
+       undo_if["then"][1]["data"]["value"]), ("20:10;100:45", "", ""))
+check("undo only acts when a snapshot exists (starts with '=')",
+      (render(undo_if["if"][0]["value_template"], {}, at(12, 0), prev="=a"), render(undo_if["if"][0]["value_template"], {}, at(12, 0), prev=""),
+       render(undo_if["if"][0]["value_template"], {}, at(12, 0), prev="unknown")), ("True", "False", "False"))
+check("undo says when there is nothing to undo", "Nothing to undo" in yaml.safe_dump(undo_if["else"]), True)
+cl = a["script"]["fresco_learn_clear"]
+check("clear snapshots the list, then empties it",
+      [(x["target"]["entity_id"], x["data"]["value"]) for x in cl["sequence"] if x.get("action") == "input_text.set_value"][:2],
+      [("input_text.fresco_learned_keyframes_prev", "={{ states('input_text.fresco_learned_keyframes') }}"), ("input_text.fresco_learned_keyframes", "")])
+
+# set script remembers the confirmed level; apply deadband
+spl = a["script"]["fresco_set_picture_backlight"]["sequence"]
+succ = next(x for x in spl if "if" in x)["then"]
+check("set script records the confirmed level as last-set", [x["target"]["entity_id"] for x in succ if x.get("action") == "input_number.set_value"], ["input_number.fresco_last_set_backlight"])
+check("last-set value is the helper's reply, at most 100", (render(succ[1]["data"]["value"], {}, at(12, 0), pq_reply="45"), render(succ[1]["data"]["value"], {}, at(12, 0), pq_reply="150")), ("45", "100"))
+dead = a["script"]["fresco_apply_brightness"]["sequence"][0]["value_template"]
+
+
+def deadband(last, tgt):
+    return render(dead, {"input_number.fresco_last_set_backlight": State(last), "sensor.fresco_backlight_level": State(tgt)}, at(12, 0))
+
+
+check("apply deadband: last-set unknown (-1) applies", deadband("-1", "40"), "True")
+check("apply deadband: change of 2 is skipped", (deadband("40", "42"), deadband("40", "38")), ("False", "False"))
+check("apply deadband: change of 3 or more applies (and 5, the old step, always does)", (deadband("40", "43"), deadband("40", "35"), deadband("70", "75")), ("True", "True", "True"))
+check("apply deadband: unset helper (unknown) applies", deadband("unknown", "40"), "True")
+
+# the check script
+lc = a["script"]["fresco_learn_check"]
+gate = lc["sequence"][0]["value_template"]
+GST = {"input_boolean.fresco_learning_enabled": State("on"), "input_boolean.fresco_automation_enabled": State("on"),
+       "input_boolean.fresco_backlight_control_disabled": State("off"), "input_boolean.fresco_backlight_overridden": State("on"),
+       "script.fresco_start_art": State("off"), "script.fresco_set_picture_backlight": State("off", {"last_triggered": at(11, 55)}),
+       "script.fresco_read_backlight": State("off"), "media_player.your_tv_remote_player": State("on"),
+       "media_player.your_tv_adb_player": State("idle"), "automation.fresco_motion_on": State("on", {"current": 0}),
+       "automation.fresco_resume_gallery_on_power_on": State("on", {"current": 0}),
+       "automation.fresco_apply_scheduled_backlight": State("on", {"current": 0})}
+
+
+def gated(**ch):
+    st = dict(GST)
+    for k, v in ch.items():
+        st[k.replace("__", ".")] = v
+    return render(gate, st, at(12, 0))
+
+
+check("check gate: all conditions met passes", gated(), "True")
+for name, ch in (("learning off", {"input_boolean__fresco_learning_enabled": State("off")}),
+                 ("master switch off", {"input_boolean__fresco_automation_enabled": State("off")}),
+                 ("backlight control disabled (non-Realtek TV)", {"input_boolean__fresco_backlight_control_disabled": State("on")}),
+                 ("art level not set by HA (flag off)", {"input_boolean__fresco_backlight_overridden": State("off")}),
+                 ("art start running", {"script__fresco_start_art": State("on")}),
+                 ("set script running", {"script__fresco_set_picture_backlight": State("on", {"last_triggered": at(11, 55)})}),
+                 ("read script running", {"script__fresco_read_backlight": State("on")}),
+                 ("TV off", {"media_player__your_tv_remote_player": State("off")}),
+                 ("ADB unavailable", {"media_player__your_tv_adb_player": State("unavailable")}),
+                 ("motion-on running", {"automation__fresco_motion_on": State("on", {"current": 1})}),
+                 ("resume running", {"automation__fresco_resume_gallery_on_power_on": State("on", {"current": 1})}),
+                 ("lux apply waiting its 10 s", {"automation__fresco_apply_scheduled_backlight": State("on", {"current": 1})}),
+                 ("HA set the level 30 s ago (Gallery may still re-apply its slider)", {"script__fresco_set_picture_backlight": State("off", {"last_triggered": at(11, 59) + timedelta(seconds=30)})})):
+    check(f"check gate blocks: {name}", gated(**ch), "False")
+check("check gate: never set before (no last_triggered) passes", gated(script__fresco_set_picture_backlight=State("off", {})), "True")
+tv1_t = next(x for x in lc["sequence"] if "variables" in x and "tv1" in x["variables"])["variables"]["tv1"]
+for resp, want in (("70", "70"), ("ok\n45\n", "45"), ("", "-1"), ("Exception foo", "-1"), ("101\n", "101"), ("1234", "-1")):
+    check(f"check parses TV reply {resp!r}", render(tv1_t, {ADBE: State("idle", {"adb_response": resp})}, at(12, 0)), want)
+st_t = next(x for x in lc["sequence"] if "variables" in x and "steady" in x["variables"])["variables"]["steady"]
+
+
+def steady(raw, sm):
+    return render(st_t, {LUX: State(raw), "sensor.fresco_lux_smoothed": State(sm)}, at(12, 0))
+
+
+check("lux steady: raw within 28% of smoothed", (steady("100", "90"), steady("100", "100"), steady("0", "0.5")), ("True", "True", "True"))
+check("lux not steady: a lamp just came on / a shadow", (steady("300", "100"), steady("20", "100")), ("False", "False"))
+check("lux steady needs both sensors", (steady("unavailable", "100"), steady("100", "unavailable")), ("False", "False"))
+check("check: re-reads after 20 s before recording", any(x.get("delay", {}).get("seconds") == 20 for x in lc["sequence"]), True)
+check("check: records through fresco_learn_record with the second read", any(x.get("action") == "script.fresco_learn_record" and x["data"]["level"] == "{{ tv2 }}" for x in lc["sequence"]), True)
+check("check script is single-run and silent on overlap", (lc["mode"], lc["max_exceeded"]), ("single", "silent"))
+diff = next(x for x in lc["sequence"] if "if" in x and "last < 0" in str(x["if"]))["if"][0]["value_template"]
+check("check: difference of 1 or less (or no last-set) is not a change, 2 or more is",
+      [render(diff, {}, at(12, 0), last=l, tv1=t) for l, t in ((40.0, 40), (40.0, 41), (40.0, 39), (40.0, 42), (40.0, 30), (-1.0, 50))], ["True", "True", "True", "False", "False", "True"])
+
+# automations
+poll = auto("Fresco - Learning Poll")
+check("poll: every 5 minutes, only while learning is on, runs the check",
+      (poll["triggers"][0]["trigger"], poll["triggers"][0]["minutes"], poll["conditions"][0]["entity_id"], poll["actions"][0]["action"]),
+      ("time_pattern", "/5", "input_boolean.fresco_learning_enabled", "script.fresco_learn_check"))
+sw = auto("Fresco - Learning Switch")
+check("switch automation: on, off, on for 2 h, HA start",
+      [(t["trigger"], t.get("id"), t.get("for"), t.get("event")) for t in sw["triggers"]],
+      [("state", "on", None, None), ("state", "off", None, None), ("state", "timeout", "02:00:00", None), ("homeassistant", "start", None, "start")])
+check("switch automation: timeout and start turn learning off",
+      [(x["conditions"][0]["id"], x["sequence"][0]["action"]) for x in sw["actions"][0]["choose"]][-1], (["timeout", "start"], "input_boolean.turn_off"))
+check("learning switch has no initial and the status helpers exist",
+      ("initial" in a["input_boolean"]["fresco_learning_enabled"], sorted(k for k in a["input_text"] if k.startswith("fresco_learn")),
+       a["input_number"]["fresco_last_set_backlight"]["min"]),
+      (False, ["fresco_learn_last", "fresco_learn_status", "fresco_learned_keyframes", "fresco_learned_keyframes_prev"], -1))
+class TS:
+    def __init__(self, s): self.state = s
+
+
+m3 = auto("Fresco - Set Manual Backlight")
+hook = next(x for x in m3["actions"] if "if" in x)
+check("manual slider: learns only with learning on, art in front and the level confirmed as last set",
+      ([c.get("entity_id") for c in hook["if"] if c["condition"] == "state"], hook["then"][0]["action"],
+       render(hook["if"][1]["value_template"], {"input_number.fresco_last_set_backlight": State("40.0")}, at(12, 0), art_front=True, trigger={"to_state": TS("40")}),
+       render(hook["if"][1]["value_template"], {"input_number.fresco_last_set_backlight": State("40.0")}, at(12, 0), art_front=False, trigger={"to_state": TS("40")}),
+       render(hook["if"][1]["value_template"], {"input_number.fresco_last_set_backlight": State("70.0")}, at(12, 0), art_front=True, trigger={"to_state": TS("40")})),
+      (["input_boolean.fresco_learning_enabled"], "script.fresco_learn_record", "True", "False", "False"))
+check("load-defaults does not touch the keyframes or the learning switch",
+      [e for e in ("fresco_learned_keyframes", "fresco_learning_enabled", "fresco_learn_last") if e in yaml.safe_dump(a["script"]["fresco_load_defaults"])], [])
+
+kmd = next(c for c in all_cards(dd) if c.get("title") == "Learned keyframes")["content"]
+kst = {"input_text.fresco_learned_keyframes": State("20:10;100:45"), "sensor.fresco_lux_smoothed": State("55.2"), "sensor.fresco_backlight_level": State("31")}
+check("keyframe table card: rows for each point and the current target",
+      render(kmd, kst, at(12, 0)).splitlines(), ["| Room light | Backlight |", "|---:|---:|", "| 20 lx | 10 % |", "| 100 lx | 45 % |", "", "", "Now: 55.2 lx gives a target of 31 %."])
+check("keyframe table card: empty list says so", "No keyframes yet" in render(kmd, {"input_text.fresco_learned_keyframes": State("")}, at(12, 0)), True)
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

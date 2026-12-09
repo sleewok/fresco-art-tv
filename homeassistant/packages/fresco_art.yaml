@@ -61,6 +61,10 @@
 #     the lux) is mapped on a log scale between "lux low" (minimum backlight) and
 #     "lux high" (maximum backlight) into sensor.fresco_backlight_level. Day and night
 #     are the same rule; there is no schedule and no weather input.
+#   - Learning mode (input_boolean.fresco_learning_enabled): while on and art is in front, every
+#     5 minutes the TV's backlight is read; a value other than what HA last set is saved as a
+#     keyframe (lux, level) in input_text.fresco_learned_keyframes, and the level above becomes
+#     the curve plus the keyframes' corrections. Off by itself after 2 hours and at HA start.
 #   - Two "quiet windows" (enabled + start + end) only stop motion from turning the TV on.
 #     They never turn it off and never set a level.
 #   - The TV turns off after "stay on" minutes without motion.
@@ -113,6 +117,14 @@ input_boolean:
     # stays on, as it always was. No `initial:`.
     name: Fresco backlight control DISABLED (non-Realtek TV)
     icon: mdi:brightness-auto
+  fresco_learning_enabled:
+    # ON = learning mode: every few minutes HA reads the TV's picture backlight while art is
+    # in front, and a value that is not the one HA last set is saved as a keyframe (lux,
+    # backlight). The saved keyframes shape sensor.fresco_backlight_level whether or not this
+    # is on; this only controls RECORDING. It switches itself off after 2 hours and when HA
+    # starts. No `initial:`.
+    name: Fresco learn backlight (record my changes)
+    icon: mdi:school
   fresco_quiet1_enabled:
     name: Fresco quiet window 1 enabled
     icon: mdi:sleep
@@ -203,6 +215,16 @@ input_number:
     step: 1
     unit_of_measurement: "%"
     mode: slider
+  fresco_last_set_backlight:
+    # Internal: the level HA last wrote to the TV and the helper confirmed (-1 = unknown).
+    # Learning compares the TV with this, not with a fresh run of the curve, so lux drift,
+    # rounding and the apply delay are never mistaken for a manual change.
+    name: Fresco last backlight HA set
+    min: -1
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
   fresco_stay_on:
     name: Fresco stay on (minutes)
     # How long the TV stays on after the sensor stops reporting motion.
@@ -307,6 +329,26 @@ input_number:
     mode: slider
 
 input_text:
+  fresco_learned_keyframes:
+    name: Fresco learned keyframes
+    # Learned backlight points, "lux:level;lux:level" sorted by lux, e.g. 20:10;100:45.
+    # At most 20 points (255 characters is the most an input_text holds). Read by
+    # sensor.fresco_backlight_level, written only by the fresco_learn_* scripts. Editing it
+    # by hand works (bad pairs are ignored). No `initial:`, so it survives restarts.
+    max: 255
+  fresco_learned_keyframes_prev:
+    name: Fresco learned keyframes (before the last change)
+    # One-level undo: the keyframes as they were before the last record / forget / clear.
+    max: 255
+  fresco_learn_last:
+    name: Fresco learning - last change
+    # What the learning scripts last did, e.g. "Learned 45 at 100 lx, 14:32". Kept across
+    # restarts so the dashboard can always show it.
+    max: 255
+  fresco_learn_status:
+    name: Fresco learning status
+    # What the poll is doing right now (Off, Waiting for art, Watching, Checking a change).
+    max: 255
   fresco_debug_screen:
     name: Fresco debug screen in front
     # Debug tab only: the TV's answer from script.fresco_debug_show_screen, with the time.
@@ -481,31 +523,69 @@ template:
   - sensor:
       # Target backlight from the smoothed lux, on a log scale:
       #   t = clamp((ln(lux) - ln(low)) / (ln(high) - ln(low)), 0, 1)
-      #   level = min + (max - min) * t, rounded to the nearest 5 (so small changes do not
-      #   cause calls to the TV), kept inside [min, max].
+      #   curve = min + (max - min) * t
+      # With no learned keyframes the level is the curve rounded to the nearest 5 (so small
+      # changes do not cause calls to the TV), kept inside [min, max].
+      # With keyframes (input_text.fresco_learned_keyframes, "lux:level;..."), each one
+      # carries an offset = its level - the curve at its lux. The offset is interpolated
+      # linearly over ln(lux) between keyframes and held flat beyond the first and last, then
+      # added to the curve, rounded to 1 and kept inside 0-100 (a learned value may lie
+      # outside [min, max]). Every keyframe is reproduced exactly, and later edits to
+      # low / high / min / max keep that true. Bad pairs in the text are ignored.
       # lux is held at 1 or more so ln never fails. If high is not above low the curve is
       # a step at "high". If the light sensor is unavailable: the normal backlight.
       - name: Fresco backlight level
         unique_id: fresco_backlight_level
         unit_of_measurement: "%"
-        state: >
-          {% set normal = states('input_number.fresco_normal_backlight') | int(70) %}
-          {% set raw = states('sensor.fresco_lux_smoothed') %}
-          {% if not (raw | is_number) %}{{ normal }}
-          {% else %}
-            {% set lux = [raw | float(1), 1] | max %}
-            {% set lo = [states('input_number.fresco_lux_low') | float(10), 1] | max %}
-            {% set hi = [states('input_number.fresco_lux_high') | float(500), 1] | max %}
-            {% set mn = [[states('input_number.fresco_backlight_min') | float(0), 0] | max, 100] | min %}
-            {% set mx = [[states('input_number.fresco_backlight_max') | float(100), 0] | max, 100] | min %}
-            {% if hi <= lo %}
-              {% set t = 1 if lux >= hi else 0 %}
-            {% else %}
-              {% set t = [[(lux | log - lo | log) / (hi | log - lo | log), 0] | max, 1] | min %}
-            {% endif %}
-            {% set v = ((mn + (mx - mn) * t) / 5) | round(0) * 5 %}
-            {{ [[v, [mn, mx] | min] | max, [mn, mx] | max] | min | int }}
-          {% endif %}
+        state: >-
+          {%- macro curve(l, lo, hi, mn, mx) -%}
+            {%- set x = [l | float(1), 1] | max -%}
+            {%- if hi <= lo -%}
+              {%- set t = 1 if x >= hi else 0 -%}
+            {%- else -%}
+              {%- set t = [[(x | log - lo | log) / (hi | log - lo | log), 0] | max, 1] | min -%}
+            {%- endif -%}
+            {{- mn + (mx - mn) * t -}}
+          {%- endmacro -%}
+          {%- set normal = states('input_number.fresco_normal_backlight') | int(70) -%}
+          {%- set raw = states('sensor.fresco_lux_smoothed') -%}
+          {%- if not (raw | is_number) -%}{{ normal }}
+          {%- else -%}
+            {%- set lux = [raw | float(1), 1] | max -%}
+            {%- set lo = [states('input_number.fresco_lux_low') | float(10), 1] | max -%}
+            {%- set hi = [states('input_number.fresco_lux_high') | float(500), 1] | max -%}
+            {%- set mn = [[states('input_number.fresco_backlight_min') | float(0), 0] | max, 100] | min -%}
+            {%- set mx = [[states('input_number.fresco_backlight_max') | float(100), 0] | max, 100] | min -%}
+            {%- set base = curve(lux, lo, hi, mn, mx) | float(0) -%}
+            {%- set ns = namespace(pts=[], off=0) -%}
+            {%- for p in states('input_text.fresco_learned_keyframes').split(';') -%}
+              {%- set kv = p.split(':') -%}
+              {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}
+                {%- set kl = [kv[0] | float(1), 1] | max -%}
+                {%- set kb = [[kv[1] | float(0), 0] | max, 100] | min -%}
+                {%- set ns.pts = ns.pts + [[kl | log, kb - (curve(kl, lo, hi, mn, mx) | float(0))]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if ns.pts | length == 0 -%}
+              {%- set v = (base / 5) | round(0) * 5 -%}
+              {{ [[v, [mn, mx] | min] | max, [mn, mx] | max] | min | int }}
+            {%- else -%}
+              {%- set pts = ns.pts | sort(attribute='0') -%}
+              {%- set xl = lux | log -%}
+              {%- if xl <= pts[0][0] -%}
+                {%- set ns.off = pts[0][1] -%}
+              {%- elif xl >= pts[-1][0] -%}
+                {%- set ns.off = pts[-1][1] -%}
+              {%- else -%}
+                {%- for i in range(pts | length - 1) -%}
+                  {%- if pts[i][0] <= xl and xl < pts[i + 1][0] -%}
+                    {%- set ns.off = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * (xl - pts[i][0]) / (pts[i + 1][0] - pts[i][0]) -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ [[(base + ns.off) | round(0), 0] | max, 100] | min | int }}
+            {%- endif -%}
+          {%- endif -%}
 
   # -------------------------------------------------------------------------
   # Sensor health: one word for the motion/light sensor, most serious first.
@@ -642,6 +722,12 @@ script:
           - action: "input_boolean.turn_{{ 'on' if mark | default(true) | bool else 'off' }}"
             target:
               entity_id: input_boolean.fresco_backlight_overridden
+          # What learning compares the TV against (see fresco_learn_check).
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.fresco_last_set_backlight
+            data:
+              value: "{{ [pq_reply | int(0), 100] | min }}"
         else:
           - if:
               - condition: template
@@ -666,6 +752,13 @@ script:
     mode: queued
     max: 3
     sequence:
+      # Deadband: with learned keyframes the target moves in steps of 1, so skip a change of
+      # less than 3 from what HA last set (each write costs about 3 s of ADB time). Without
+      # keyframes targets move in steps of 5 and this never skips.
+      - condition: template
+        value_template: >-
+          {% set last = states('input_number.fresco_last_set_backlight') | float(-1) %}
+          {{ last < 0 or (states('sensor.fresco_backlight_level') | float(70) - last) | abs >= 3 }}
       - action: script.fresco_set_picture_backlight
         data:
           level: "{{ states('sensor.fresco_backlight_level') | int(70) }}"
@@ -740,6 +833,328 @@ script:
           entity_id: input_number.fresco_manual_backlight
         data:
           value: "{{ tv_level | int }}"
+
+  # ---------------------------------------------------------------------------
+  # Learning mode. While input_boolean.fresco_learning_enabled is on, fresco_learn_check
+  # (run every 5 minutes by automation fresco_learn_poll) reads the TV's picture backlight and,
+  # if somebody other than HA changed it, saves a keyframe with fresco_learn_record. The
+  # keyframes live in input_text.fresco_learned_keyframes ("lux:level;lux:level", sorted by
+  # lux, at most 20) and are used by sensor.fresco_backlight_level. They are never written to
+  # the TV by these scripts: the TV already shows the value. Every change snapshots the text
+  # first (input_text.fresco_learned_keyframes_prev, stored with a leading "=" so an empty
+  # list can be told from "nothing saved") for one level of undo.
+  # ---------------------------------------------------------------------------
+  # Save level (0-100) as a keyframe at the current smoothed lux. A point within 0.15 of
+  # ln(lux) (about 16 %) of an existing one replaces it; with 20 points the nearest is replaced.
+  fresco_learn_record:
+    alias: Fresco - learn a backlight keyframe
+    mode: queued
+    max: 3
+    fields:
+      level:
+        description: Backlight the user chose, 0-100
+        default: 50
+        selector:
+          number:
+            min: 0
+            max: 100
+    sequence:
+      - condition: template
+        value_template: "{{ states('sensor.fresco_lux_smoothed') | is_number }}"
+      - variables:
+          lvl: "{{ [[level | default(50) | int(50), 0] | max, 100] | min }}"
+          lux: "{{ [states('sensor.fresco_lux_smoothed') | float(1), 1] | max }}"
+          old: "{{ states('input_text.fresco_learned_keyframes') }}"
+      - variables:
+          new_text: >-
+            {%- set x = lux | log -%}
+            {%- set ns = namespace(pts=[], best=-1, bd=99, out=[], s='') -%}
+            {%- for p in old.split(';') -%}
+              {%- set kv = p.split(':') -%}
+              {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}
+                {%- set ns.pts = ns.pts + [[[kv[0] | float(1), 1] | max, kv[1] | float(0) | round(0) | int]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for p in ns.pts -%}
+              {%- set d = (p[0] | log - x) | abs -%}
+              {%- if d < ns.bd -%}{%- set ns.bd = d -%}{%- set ns.best = loop.index0 -%}{%- endif -%}
+            {%- endfor -%}
+            {%- if ns.best >= 0 and (ns.bd < 0.15 or ns.pts | length >= 20) -%}
+              {%- for p in ns.pts -%}
+                {%- set ns.out = ns.out + ([[lux, lvl]] if loop.index0 == ns.best else [p]) -%}
+              {%- endfor -%}
+            {%- else -%}
+              {%- set ns.out = ns.pts + [[lux, lvl]] -%}
+            {%- endif -%}
+            {%- for p in ns.out | sort(attribute='0') -%}
+              {%- set ns.s = ns.s ~ (';' if not loop.first else '') ~ (p[0] | round(0) | int if p[0] >= 10 else p[0] | round(1)) ~ ':' ~ p[1] -%}
+            {%- endfor -%}
+            {{- ns.s -}}
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes_prev
+        data:
+          value: "={{ old if old not in ['unknown', 'unavailable'] else '' }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes
+        data:
+          value: "{{ new_text }}"
+      # The TV already shows this value, so it counts as what HA last set (nothing is written).
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_last_set_backlight
+        data:
+          value: "{{ lvl }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learn_last
+        data:
+          value: "Learned {{ lvl }} at {{ lux | round(0) | int if lux >= 10 else lux | round(1) }} lx, {{ now().strftime('%H:%M') }}"
+      - action: logbook.log
+        data:
+          name: Fresco
+          entity_id: script.fresco_learn_record
+          message: "Learned backlight {{ lvl }} at {{ lux | round(1) }} lx (keyframes: {{ new_text }})"
+
+  # Remove the keyframe nearest to the current smoothed lux.
+  fresco_learn_forget_nearest:
+    alias: Fresco - forget the nearest keyframe
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('sensor.fresco_lux_smoothed') | is_number }}"
+      - variables:
+          lux: "{{ [states('sensor.fresco_lux_smoothed') | float(1), 1] | max }}"
+          old: "{{ states('input_text.fresco_learned_keyframes') }}"
+      - variables:
+          res: >-
+            {%- set x = lux | log -%}
+            {%- set ns = namespace(pts=[], best=-1, bd=99, s='', gone='') -%}
+            {%- for p in old.split(';') -%}
+              {%- set kv = p.split(':') -%}
+              {%- if kv | length == 2 and kv[0] | is_number and kv[1] | is_number -%}
+                {%- set ns.pts = ns.pts + [[[kv[0] | float(1), 1] | max, kv[1] | float(0) | round(0) | int]] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for p in ns.pts -%}
+              {%- set d = (p[0] | log - x) | abs -%}
+              {%- if d < ns.bd -%}{%- set ns.bd = d -%}{%- set ns.best = loop.index0 -%}{%- endif -%}
+            {%- endfor -%}
+            {%- for p in ns.pts | sort(attribute='0') -%}
+              {%- set txt = (p[0] | round(0) | int if p[0] >= 10 else p[0] | round(1)) ~ ':' ~ p[1] -%}
+              {%- if loop.index0 == ns.best -%}
+                {%- set ns.gone = txt -%}
+              {%- else -%}
+                {%- set ns.s = ns.s ~ (';' if ns.s != '' else '') ~ txt -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{- ns.gone }}|{{ ns.s -}}
+      - variables:
+          gone: "{{ res.split('|')[0] }}"
+          rest: "{{ res.split('|')[1] }}"
+      - condition: template
+        value_template: "{{ gone != '' }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes_prev
+        data:
+          value: "={{ old }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes
+        data:
+          value: "{{ rest }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learn_last
+        data:
+          value: "Forgot {{ gone.split(':')[1] }} at {{ gone.split(':')[0] }} lx, {{ now().strftime('%H:%M') }}"
+
+  # Remove every keyframe (the old list is kept for one undo).
+  fresco_learn_clear:
+    alias: Fresco - clear all keyframes
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: "{{ states('input_text.fresco_learned_keyframes') not in ['', 'unknown', 'unavailable'] }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes_prev
+        data:
+          value: "={{ states('input_text.fresco_learned_keyframes') }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learned_keyframes
+        data:
+          value: ""
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learn_last
+        data:
+          value: "Cleared all keyframes, {{ now().strftime('%H:%M') }}"
+
+  # One level of undo: put back the keyframes as they were before the last record / forget /
+  # clear. A second press does nothing until another change has been made.
+  fresco_learn_undo:
+    alias: Fresco - undo the last keyframe change
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          prev: "{{ states('input_text.fresco_learned_keyframes_prev') }}"
+      - if:
+          - condition: template
+            value_template: "{{ prev.startswith('=') }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learned_keyframes
+            data:
+              value: "{{ prev[1:] }}"
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learned_keyframes_prev
+            data:
+              value: ""
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_last
+            data:
+              value: "Undid the last change, {{ now().strftime('%H:%M') }}"
+        else:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_last
+            data:
+              value: "Nothing to undo, {{ now().strftime('%H:%M') }}"
+
+  # One look at the TV. Learns only when: learning is on, art is in front, HA set an art level
+  # that the helper confirmed, no start / set / read / motion script is running, and the last
+  # set was more than 45 s ago (Gallery re-applies its own slider at slideshow start). A TV
+  # value more than 1 away from input_number.fresco_last_set_backlight, still the same 20 s
+  # later and with steady lux, is a manual change: it is saved with fresco_learn_record.
+  fresco_learn_check:
+    alias: Fresco - check the TV for a manual backlight change
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - condition: template
+        value_template: >-
+          {{ is_state('input_boolean.fresco_learning_enabled', 'on')
+             and is_state('input_boolean.fresco_automation_enabled', 'on')
+             and not is_state('input_boolean.fresco_backlight_control_disabled', 'on')
+             and is_state('input_boolean.fresco_backlight_overridden', 'on')
+             and is_state('script.fresco_start_art', 'off')
+             and is_state('script.fresco_set_picture_backlight', 'off')
+             and is_state('script.fresco_read_backlight', 'off')
+             and is_state('media_player.your_tv_remote_player', 'on')
+             and states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown']
+             and state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
+             and state_attr('automation.fresco_resume_gallery_on_power_on', 'current') | int(0) == 0
+             and state_attr('automation.fresco_apply_scheduled_backlight', 'current') | int(0) == 0
+             and (state_attr('script.fresco_set_picture_backlight', 'last_triggered') is none
+                  or (now() - state_attr('script.fresco_set_picture_backlight', 'last_triggered')).total_seconds() > 45) }}
+      - variables:
+          t0: "{{ now().timestamp() }}"
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.your_tv_adb_player
+        data:
+          command: dumpsys activity activities | grep -m1 topResumedActivity
+      - variables:
+          art: >-
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+            {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
+      - if:
+          - condition: template
+            value_template: "{{ not art }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_status
+            data:
+              value: "Waiting for art, checked {{ now().strftime('%H:%M') }}"
+          - stop: Art is not in front
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.your_tv_adb_player
+        data:
+          command: >-
+            CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
+      - variables:
+          tv1: >-
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+            {% set l = (r.strip().splitlines() | last | default('', true)) | trim %}
+            {{ l | int(-1) if l | regex_match('^[0-9]{1,3}$') else -1 }}
+          last: "{{ states('input_number.fresco_last_set_backlight') | float(-1) }}"
+      # An unreadable answer, or HA set the level a moment ago (the set script ran since we started).
+      - condition: template
+        value_template: >-
+          {{ tv1 | int(-1) >= 0 and tv1 | int(-1) <= 100
+             and (state_attr('script.fresco_set_picture_backlight', 'last_triggered') is none
+                  or state_attr('script.fresco_set_picture_backlight', 'last_triggered').timestamp() < t0) }}
+      - if:
+          - condition: template
+            value_template: "{{ last < 0 or (tv1 | int - last) | abs <= 1 }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_status
+            data:
+              value: "Watching, checked {{ now().strftime('%H:%M') }} (TV {{ tv1 }}, HA set {{ last | int }})"
+          - stop: The TV shows what HA set
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learn_status
+        data:
+          value: "Checking a change to {{ tv1 }}"
+      # Let a slider that is still being dragged settle, then read again.
+      - delay:
+          seconds: 20
+      - action: androidtv.adb_command
+        target:
+          entity_id: media_player.your_tv_adb_player
+        data:
+          command: >-
+            CLASSPATH=/data/local/tmp/fresco_pq.jar:/system/framework/vendor.rtk.tv-V1-java.jar app_process /system/bin fresco.Pq -1
+      - variables:
+          tv2: >-
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+            {% set l = (r.strip().splitlines() | last | default('', true)) | trim %}
+            {{ l | int(-1) if l | regex_match('^[0-9]{1,3}$') else -1 }}
+          steady: >-
+            {% set raw = states('sensor.your_lux_sensor') %}
+            {% set sm = states('sensor.fresco_lux_smoothed') %}
+            {{ raw | is_number and sm | is_number
+               and ((([raw | float(1), 1] | max) | log) - (([sm | float(1), 1] | max) | log)) | abs < 0.25 }}
+      - condition: template
+        value_template: >-
+          {{ tv2 | int(-1) >= 0 and (tv2 | int - tv1 | int) | abs <= 1
+             and is_state('input_boolean.fresco_learning_enabled', 'on')
+             and is_state('script.fresco_set_picture_backlight', 'off')
+             and (state_attr('script.fresco_set_picture_backlight', 'last_triggered') is none
+                  or state_attr('script.fresco_set_picture_backlight', 'last_triggered').timestamp() < t0) }}
+      - if:
+          - condition: template
+            value_template: "{{ not steady }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.fresco_learn_status
+            data:
+              value: "The room light is changing, will look again at the next check"
+          - stop: Lux not steady
+      - action: script.fresco_learn_record
+        data:
+          level: "{{ tv2 }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.fresco_learn_status
+        data:
+          value: "Watching, checked {{ now().strftime('%H:%M') }}"
 
   # Reads which input the TV is on (`settings get global current_source`: HDMI1, HDMI2,
   # HDMI3, AV ...) into input_text.fresco_input_source. Read-only on the TV, one fast ADB
@@ -1788,13 +2203,103 @@ automation:
         data:
           command: dumpsys activity activities | grep -m1 topResumedActivity
         continue_on_error: true
+      - variables:
+          art_front: >-
+            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
+            {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
       - action: script.fresco_set_picture_backlight
         data:
           level: "{{ trigger.to_state.state | int(70) }}"
           require_art: false
-          mark: >-
-            {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
-            {{ 'ImagePlayActivity' in r or 'DreamActivity' in r }}
+          mark: "{{ art_front }}"
+      # Learning mode: a level chosen on the dashboard slider while art is in front is a
+      # keyframe at once (only if the helper confirmed it, i.e. it is what HA last set).
+      - if:
+          - condition: state
+            entity_id: input_boolean.fresco_learning_enabled
+            state: "on"
+          - condition: template
+            value_template: >-
+              {{ art_front and states('input_number.fresco_last_set_backlight') | int(-1) == trigger.to_state.state | int(-2) }}
+        then:
+          - action: script.fresco_learn_record
+            data:
+              level: "{{ trigger.to_state.state | int(70) }}"
+
+  # -------------------------------------------------------------------------
+  # 3d. Learning mode: every 5 minutes, while input_boolean.fresco_learning_enabled is on,
+  #     look at the TV's backlight (fresco_learn_check holds every other gate).
+  # -------------------------------------------------------------------------
+  - id: fresco_learn_poll
+    alias: "Fresco - Learning Poll"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.fresco_learning_enabled
+        state: "on"
+    actions:
+      - action: script.fresco_learn_check
+
+  # -------------------------------------------------------------------------
+  # 3e. Learning switch housekeeping: status text, and it switches itself off after 2 hours
+  #     and when HA starts, so a stray remote press later never trains the TV.
+  # -------------------------------------------------------------------------
+  - id: fresco_learn_switch
+    alias: "Fresco - Learning Switch"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.fresco_learning_enabled
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: "on"
+      - trigger: state
+        entity_id: input_boolean.fresco_learning_enabled
+        to: "off"
+        id: "off"
+      - trigger: state
+        entity_id: input_boolean.fresco_learning_enabled
+        to: "on"
+        for: "02:00:00"
+        id: timeout
+      - trigger: homeassistant
+        event: start
+        id: start
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: "on"
+            sequence:
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.fresco_learn_status
+                data:
+                  value: "On until {{ (now() + timedelta(hours=2)).strftime('%H:%M') }}, first check within 5 minutes"
+          - conditions:
+              - condition: trigger
+                id: "off"
+            sequence:
+              - action: input_text.set_value
+                target:
+                  entity_id: input_text.fresco_learn_status
+                data:
+                  value: "Off"
+          - conditions:
+              - condition: trigger
+                id:
+                  - timeout
+                  - start
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.fresco_learning_enabled
 
   # -------------------------------------------------------------------------
   # 4. Remember whether Gallery was running when the TV shut off

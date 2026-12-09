@@ -23,7 +23,12 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `binary_sensor.fresco_showing_art` | on / off | On when the Remote's `app_id` is in the art app ids. An empty list or a missing app id is never art. With Gallery, all of Gallery's screens count, not only the slideshow. |
 | `binary_sensor.fresco_off_eligible` | on / off | Art showing, or the home screen in front. The off timer needs this. (Not on the dashboard.) |
 | `sensor.fresco_lux_smoothed` | lx, or `unavailable` | Running average of the raw lux; `unavailable` when the light sensor gives no number |
-| `sensor.fresco_backlight_level` | 0 to 100 | Target level (log curve, rounded to 5); the normal backlight when the smoothed lux is unavailable |
+| `sensor.fresco_backlight_level` | 0 to 100 | Target level (log curve, rounded to 5, plus the learned keyframe corrections, rounded to 1, when there are keyframes); the normal backlight when the smoothed lux is unavailable |
+| `input_boolean.fresco_learning_enabled` | on / off | Learning mode: record manual backlight changes as keyframes. Off after 2 h and at HA start |
+| `input_text.fresco_learned_keyframes` | `lux:level;...` | The saved keyframes, sorted by lux, at most 20 |
+| `input_text.fresco_learned_keyframes_prev` | `=` + the same | One-level undo snapshot. Internal |
+| `input_text.fresco_learn_last` / `fresco_learn_status` | text | Last learning action (kept across restarts) / what the 5-minute check is doing |
+| `input_number.fresco_last_set_backlight` | -1 to 100 | The level HA last wrote and the helper confirmed; learning compares the TV with this. -1 = unknown. Internal |
 | `input_boolean.fresco_backlight_overridden` | on / off | The TV's backlight is at an art level and has not been put back |
 | `input_boolean.fresco_resume_pending` | on / off | Art was in front at the last shutdown and no resume has happened since |
 | `input_text.fresco_input_source` | text | Last `current_source` read (HDMI1, HDMI2, HDMI3, AV ...). Internal. |
@@ -37,6 +42,8 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `automation.fresco_apply_scheduled_backlight` | `sensor.fresco_backlight_level` changes (not to or from unavailable) | Master on; backlight control not disabled; TV `on`. Waits 10 s, then the script acts only while the slideshow or screensaver is in front. (The id keeps an older name.) |
 | `automation.fresco_restore_normal_backlight_after_art` | Foreground app changes, or TV turns `on`, and stays so for 20 s | Master on; "Backlight is at an art level" on; backlight control not disabled. The script then needs: art not starting, no motion-on or resume running, TV on, art not in front |
 | `automation.fresco_set_manual_backlight` | The "Backlight now" slider moves | Backlight control not disabled; the Read script not running. Not gated on the master switch. |
+| `automation.fresco_learning_poll` | Every 5 minutes | Learning switch on. The script `fresco_learn_check` then needs: master on, backlight control not disabled, art level set by HA, TV on, art in front, no start / set / read / motion / lux-apply running, HA's last set more than 45 s ago |
+| `automation.fresco_learning_switch` | Learning switch on / off, on for 2 h, HA start | Writes the status line; turns learning off after 2 h and at HA start |
 | `automation.fresco_remember_gallery_at_shutdown` | TV goes from on to off / unavailable | none (bookkeeping, runs with the master off) |
 | `automation.fresco_resume_gallery_on_power_on` | The Remote entity changes state | Master on; a real power-on (from off with the recorded shutdown more than 6 s old, or from unavailable for more than 2 minutes); resume on; resume pending; no motion-on or start in progress |
 | `automation.fresco_read_tv_input` | App id changes, and every minute | Only while the TV app is in front. Read-only. Not gated on the master switch. |
@@ -57,12 +64,14 @@ Every button acts on the real TV unless noted. "Asks" means a confirmation dialo
 | Apply lux-driven backlight (only while art is in front) | Sends "Target backlight" to the TV if art is in front | no |
 | Test level + Set TV backlight to the test level | Sends the test level to the TV whatever is in front and marks it as away from normal | yes |
 | Restore normal backlight | Puts the normal level back if the conditions hold | no |
+| Check the TV for a manual backlight change | One learning check now (same as the 5-minute one; stops silently unless every learning condition holds) | no |
 | Load defaults (overwrites settings) | See USAGE.md section 3 | yes |
 | Motion on: Run (conditions apply) | Runs the automation; if its checks pass it wakes the TV and starts art | yes |
 | Motion on: Force (skip conditions) | Skips the checks: wakes the TV and replaces what is in front | yes |
 | Off after stay-on time: Run | If its checks pass, the TV goes to sleep now. No Force button on purpose | yes |
 | Apply lux-driven backlight: Run / Force | Force skips the master-switch check | Force asks |
 | Restore normal backlight after art: Run / Force | Force skips the master and flag checks | Force asks |
+| Learning poll: Run | Runs the 5-minute poll once; stops at its condition unless learning is on | no |
 | Set manual backlight: Run, and "Backlight now (REALLY sets the TV)" | Run normally stops at its condition (it needs the slider's new value); move the slider to test | no |
 | Remember Gallery at shutdown: Run | Normally stops at its condition. No Force (it would overwrite the shutdown time) | no |
 | Read TV input: Run | Runs the read-only read | no |

@@ -93,6 +93,42 @@ views:
             grid_options:
               columns: full
           - type: tile
+            entity: input_boolean.fresco_learning_enabled
+            name: Learn backlight (my changes become keyframes)
+            icon: mdi:school
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_text.fresco_learn_last
+            name: Last learned
+            icon: mdi:map-marker-star
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_text.fresco_learn_status
+            name: Learning status
+            icon: mdi:eye-outline
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_learn_undo
+            name: Undo last keyframe change
+            icon: mdi:undo
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_learn_undo
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
             entity: input_boolean.fresco_resume_enabled
             name: Resume Gallery when TV turns on
             icon: mdi:play-circle-outline
@@ -315,6 +351,91 @@ views:
             grid_options:
               columns: full
           - type: heading
+            heading: Learning
+            heading_style: subtitle
+          - type: markdown
+            content: >-
+              Switch **Learn backlight** on, then change the backlight the way you like it
+              while art is showing (the "Backlight now" slider here, the Gallery slider or
+              the TV's own Settings). Within about 5 minutes the TV's value is saved as a
+              keyframe at the current room light, and the target backlight is bent through
+              your keyframes (the existing curve plus your corrections, smoothly between
+              them). Saved keyframes are always used; the switch only controls recording and
+              turns itself off after 2 hours.
+          - type: tile
+            entity: input_boolean.fresco_learning_enabled
+            name: Learn backlight (my changes become keyframes)
+            icon: mdi:school
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_text.fresco_learn_last
+            name: Last learned
+            icon: mdi:map-marker-star
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_text.fresco_learn_status
+            name: Learning status
+            icon: mdi:eye-outline
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_learn_undo
+            name: Undo last keyframe change
+            icon: mdi:undo
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_learn_undo
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_learn_forget_nearest
+            name: Forget the keyframe nearest the current light
+            icon: mdi:map-marker-remove
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_learn_forget_nearest
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_learn_clear
+            name: Clear ALL keyframes
+            icon: mdi:delete-sweep
+            tap_action:
+              action: perform-action
+              perform_action: script.turn_on
+              target:
+                entity_id: script.fresco_learn_clear
+              confirmation:
+                text: Remove every learned keyframe? The backlight goes back to the plain curve. Undo can bring them back once.
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            title: Learned keyframes
+            content: |-
+              {% set raw = states('input_text.fresco_learned_keyframes') %}
+              {% if raw in ['', 'unknown', 'unavailable'] %}No keyframes yet. The backlight follows the plain curve.{% else %}
+              | Room light | Backlight |
+              |---:|---:|
+              {% for p in raw.split(';') %}{% set kv = p.split(':') %}{% if kv | length == 2 %}| {{ kv[0] }} lx | {{ kv[1] }} % |
+              {% endif %}{% endfor %}{% endif %}
+
+              Now: {{ states('sensor.fresco_lux_smoothed') }} lx gives a target of {{ states('sensor.fresco_backlight_level') }} %.
+          - type: heading
             heading: Room light to backlight
             heading_style: subtitle
           - type: markdown
@@ -536,6 +657,16 @@ views:
                 name: Room light
               - entity: sensor.fresco_backlight_level
                 name: Target backlight
+          - type: entities
+            title: Learning
+            show_header_toggle: false
+            entities:
+              - entity: input_boolean.fresco_learning_enabled
+                name: Learn backlight
+              - entity: input_text.fresco_learn_last
+                name: Last learned
+              - entity: input_text.fresco_learn_status
+                name: Status
 
       - type: grid
         cards:
@@ -781,6 +912,18 @@ views:
               - type: simple-entity
                 entity: input_number.fresco_manual_backlight
                 name: TV backlight (as last read or set)
+              - type: simple-entity
+                entity: input_number.fresco_last_set_backlight
+                name: Backlight HA last set (learning compares the TV with this)
+              - type: simple-entity
+                entity: input_boolean.fresco_learning_enabled
+                name: Learning switch
+              - type: simple-entity
+                entity: input_text.fresco_learn_status
+                name: Learning status
+              - type: simple-entity
+                entity: input_text.fresco_learned_keyframes
+                name: Learned keyframes (lux:level)
               - entity: sensor.fresco_health_status
                 name: Sensor health
               - type: attribute
@@ -820,6 +963,10 @@ views:
               - type: simple-entity
                 entity: script.fresco_read_backlight
                 name: Read backlight from TV
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: script.fresco_learn_check
+                name: Check TV for a manual change
                 secondary_info: last-triggered
               - type: simple-entity
                 entity: script.fresco_load_defaults
@@ -888,6 +1035,10 @@ views:
               - type: simple-entity
                 entity: automation.fresco_set_manual_backlight
                 name: Set manual backlight
+                secondary_info: last-triggered
+              - type: simple-entity
+                entity: automation.fresco_learning_poll
+                name: Learning poll
                 secondary_info: last-triggered
               - type: simple-entity
                 entity: automation.fresco_remember_gallery_at_shutdown
@@ -1027,6 +1178,27 @@ views:
             tap_action:
               action: perform-action
               perform_action: script.fresco_restore_backlight
+            vertical: false
+            grid_options:
+              columns: full
+          - type: markdown
+            content: >-
+              **Check the TV for a manual backlight change.** One learning poll right now
+              (normally every 5 minutes while "Learn backlight" is on). It does nothing unless
+              learning is on, art is in front, HA set an art level more than 45 s ago and no
+              start / set / read / motion script is running. Otherwise it stops silently; the
+              Learning status line on the Control tab says what it saw. A difference of 2 or
+              more from what HA last set is re-read after 20 s and then saved as a keyframe.
+          - type: tile
+            entity: script.fresco_learn_check
+            name: Check the TV for a manual backlight change
+            icon: mdi:eye-check-outline
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_learn_check
             vertical: false
             grid_options:
               columns: full
@@ -1214,6 +1386,28 @@ views:
             vertical: false
             grid_options:
               columns: 6
+          - type: markdown
+            content: >-
+              **Learning poll.** Normally runs every 5 minutes and calls the check above. It
+              only runs while "Learn backlight" is on, so Run stops at its condition
+              otherwise. No force button.
+          - type: tile
+            entity: automation.fresco_learning_poll
+            name: Run (conditions apply)
+            icon: mdi:play
+            state_content:
+              - state
+              - last_triggered
+            tap_action:
+              action: perform-action
+              perform_action: automation.trigger
+              target:
+                entity_id: automation.fresco_learning_poll
+              data:
+                skip_condition: false
+            vertical: false
+            grid_options:
+              columns: full
           - type: markdown
             content: >-
               **Set manual backlight.** Normally runs when the "Backlight now" slider moves:
@@ -1535,6 +1729,8 @@ views:
                 - script.fresco_set_picture_backlight
                 - script.fresco_restore_backlight
                 - script.fresco_read_backlight
+                - script.fresco_learn_check
+                - script.fresco_learn_record
                 - script.fresco_load_defaults
                 - script.fresco_detect_input
                 - script.fresco_debug_show_screen
@@ -1554,6 +1750,8 @@ views:
                 - automation.fresco_apply_scheduled_backlight
                 - automation.fresco_restore_normal_backlight_after_art
                 - automation.fresco_set_manual_backlight
+                - automation.fresco_learning_poll
+                - automation.fresco_learning_switch
                 - automation.fresco_remember_gallery_at_shutdown
                 - automation.fresco_resume_gallery_on_power_on
                 - automation.fresco_read_tv_input
