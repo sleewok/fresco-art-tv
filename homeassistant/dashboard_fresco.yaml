@@ -463,6 +463,69 @@ views:
         column_span: 2
         cards:
           - type: heading
+            heading: Backlight against room light
+            heading_style: title
+            icon: mdi:chart-bell-curve
+          - type: custom:apexcharts-card
+            # Needs the apexcharts-card custom card (HACS > Frontend). Without it only this
+            # card shows an error; everything else on the tab works. Data: the attributes of
+            # sensor.fresco_backlight_curve.
+            # apexcharts-card draws a TIME chart: its x axis always spans the last graph_span
+            # (1 h here). So each point is mapped into that hour: x = start + (log10(lux) / 5) *
+            # span, i.e. 1 lx at the left edge and 100000 lx at the right (5 decades), and the
+            # axis labels and the tooltip turn the time back into lux (axis start = now - 1 h).
+            # Ticks every fifth of the span fall on 1, 10, 100, 1000, 10000, 100000 lx.
+            header:
+              show: true
+              title: Backlight against room light (solid = target, dashed = plain curve)
+              show_states: false
+            chart_type: line
+            graph_span: 1h
+            apex_config:
+              chart:
+                height: 300
+              xaxis:
+                tickAmount: 5
+                title:
+                  text: Room light (lux, log scale)
+                labels:
+                  datetimeUTC: false
+                  formatter: "EVAL:function(v, ts){ var t = (ts !== undefined && ts !== null) ? ts : v; var s = Date.now() - 3600000; var f = (t - s) / 3600000; var lx = Math.pow(10, Math.round(50 * f) / 10); return lx < 10 ? lx.toFixed(1) : String(Math.round(lx)); }"
+              yaxis:
+                min: 0
+                max: 100
+                title:
+                  text: Backlight (%)
+              stroke:
+                width: [3, 2, 0, 0]
+                dashArray: [0, 6, 0, 0]
+              markers:
+                size: [0, 0, 7, 9]
+              tooltip:
+                x:
+                  formatter: "EVAL:function(v){ var s = Date.now() - 3600000; var lx = Math.pow(10, 5 * (v - s) / 3600000); return (lx < 10 ? lx.toFixed(1) : Math.round(lx)) + ' lx'; }"
+            series:
+              - entity: sensor.fresco_backlight_curve
+                name: Learned curve
+                data_generator: |
+                  const span = end.getTime() - start.getTime();
+                  return (entity.attributes.curve || []).map((p) => [start.getTime() + Math.min(Math.max(Math.log10(p[0]) / 5, 0), 1) * span, p[2]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Plain curve
+                data_generator: |
+                  const span = end.getTime() - start.getTime();
+                  return (entity.attributes.curve || []).map((p) => [start.getTime() + Math.min(Math.max(Math.log10(p[0]) / 5, 0), 1) * span, p[1]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Keyframes
+                data_generator: |
+                  const span = end.getTime() - start.getTime();
+                  return (entity.attributes.points || []).map((p) => [start.getTime() + Math.min(Math.max(Math.log10(p[0]) / 5, 0), 1) * span, p[1]]);
+              - entity: sensor.fresco_backlight_curve
+                name: Now
+                data_generator: |
+                  const span = end.getTime() - start.getTime();
+                  return (entity.attributes.now || []).map((p) => [start.getTime() + Math.min(Math.max(Math.log10(p[0]) / 5, 0), 1) * span, p[1]]);
+          - type: heading
             heading: Last 24 hours
             heading_style: title
             icon: mdi:chart-line

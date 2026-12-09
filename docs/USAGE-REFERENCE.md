@@ -26,6 +26,7 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `sensor.fresco_backlight_level` | 0 to 100 | Target level (log curve, rounded to 5, plus the learned keyframe corrections, rounded to 1, when there are keyframes); the normal backlight when the smoothed lux is unavailable |
 | `input_boolean.fresco_learning_enabled` | on / off | Learning mode: record manual backlight changes as keyframes. Off after 2 h and at HA start |
 | `input_text.fresco_learned_keyframes` | `lux:level;...` | The saved keyframes, sorted by lux, at most 20 |
+| `sensor.fresco_backlight_curve` | number of keyframes | Chart data only: attributes `curve` (41 points from 1 to 100000 lx: lux, plain level, learned level), `points`, `now` |
 | `input_text.fresco_learned_keyframes_prev` | `=` + the same | One-level undo snapshot. Internal |
 | `input_text.fresco_learn_last` / `fresco_learn_status` | text | Last learning action (kept across restarts) / what the 5-minute check is doing |
 | `input_number.fresco_last_set_backlight` | -1 to 100 | The level HA last wrote and the helper confirmed; learning compares the TV with this. -1 = unknown. Internal |

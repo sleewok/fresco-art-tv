@@ -204,7 +204,7 @@ Until you load the defaults (section 8) the number and date helpers have no valu
 
 ## 7. Add the dashboard
 
-The repo keeps the dashboard as the full `views:` configuration of a dashboard, in `homeassistant/dashboard_fresco.yaml`. It uses built-in cards only. It carries the same placeholder ids as the package, so the configured copy (section 4) is the one to use.
+The repo keeps the dashboard as the full `views:` configuration of a dashboard, in `homeassistant/dashboard_fresco.yaml`. It uses built-in cards only, except one chart on the Light tab (the learned backlight curve) that needs the **apexcharts-card** custom card (HACS > Frontend > search "ApexCharts Card"). The chart is optional: without the card only that one card shows an error and everything else, including the table of learned keyframes, works. It carries the same placeholder ids as the package, so the configured copy (section 4) is the one to use.
 
 1. Settings > Dashboards > Add dashboard. Create a new, empty dashboard (title "Fresco art TV"; the original install uses the URL path `fresco-art`, but the file does not depend on it). This step is ordinary HA and is not described in the repo.
 2. Open the new dashboard > pencil (Edit) > three dots > **Raw configuration editor**.
