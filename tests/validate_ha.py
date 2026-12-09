@@ -492,14 +492,45 @@ check("'Starting: Intent' reply after am start keeps going",
 sa_rounds = next(x for x in gal["sequence"] if "repeat" in x)["repeat"]["sequence"]
 sa_choose = next(x for x in sa_rounds if "choose" in x)["choose"]
 tvi = next(c for c in sa_choose if "tv_input" in str(c["conditions"]))
+gvars = next(x for x in gal["sequence"] if "variables" in x)["variables"]
+step = lambda c: render(c["sequence"][0]["data"]["command"], {}, now, tv_before=gvars["tv_before"],
+                        tv_after=render(gvars["tv_after"], {}, now, tv_settle=gvars["tv_settle"]))
 check("Gallery: HDMI / AV input with takeover -> HOME key (ADB), only with takeover",
-      (tvi["sequence"][0]["data"]["command"], "takeover" in str(tvi["conditions"])), ("input keyevent 3", True))
+      ("; input keyevent 3; " in step(tvi), "takeover" in str(tvi["conditions"])), (True, True))
+check("Gallery: only round 1 asks the TV first (later rounds use the step's own report)",
+      render(rep["sequence"][0]["if"][0]["value_template"], {}, now, repeat={"index": 1}) + render(rep["sequence"][0]["if"][0]["value_template"], {}, now, repeat={"index": 2}),
+      "TrueFalse")
+check("Gallery: no fixed delays left in the launch rounds", "delay" in yaml.safe_dump(rep), False)
 check("Gallery: tv_input + takeover renders true, without takeover false",
       (render(tvi["conditions"], {}, now, screen="tv_input", takeover=True),
        render(tvi["conditions"], {}, now, screen="tv_input", takeover=False)), ("True", "False"))
 enter = next(c for c in sa_choose if "gallery_page" in str(c["conditions"]))
-check("Gallery: Enter is sent over ADB (no dependence on the Remote entity)", (enter["sequence"][0]["action"], enter["sequence"][0]["data"]["command"]),
-      ("androidtv.adb_command", "input keyevent 23"))
+check("Gallery: Enter is sent over ADB (no dependence on the Remote entity)", (enter["sequence"][0]["action"], " input keyevent 23; " in step(enter)),
+      ("androidtv.adb_command", True))
+import shutil, subprocess
+if shutil.which("sh"):
+    def run_step(c, tops):
+        # Fake TV: each T call prints the next top activity from the list (the last one repeats);
+        # no sleeps, no keys. A file counts the calls ($(T) runs in a subshell).
+        sh = step(c).replace("T(){ dumpsys activity activities | grep -m1 topResumedActivity; };",
+                             "T(){ echo . >> \"$F\"; i=$(wc -l < \"$F\"); eval \"echo \\${t$i:-$LAST}\"; };")
+        sh = sh.replace("input keyevent 23", "true").replace("input keyevent 3", "true")
+        sh = __import__("re").sub(r"sleep [0-9.]+", "true", sh)
+        sh = __import__("re").sub(r"am start -n \S+", "true", sh)
+        import tempfile, os
+        fd, f = tempfile.mkstemp(); os.close(fd)
+        env = {"PATH": os.environ["PATH"], "F": f, "LAST": tops[-1], **{f"t{k + 1}": v for k, v in enumerate(tops)}}
+        out = subprocess.run(["sh", "-c", sh], capture_output=True, text=True, env=env, timeout=20).stdout.strip()
+        os.remove(f)
+        return out
+    home = next(c for c in sa_choose if "'home'" in str(c["conditions"]))
+    load = next(c for c in sa_choose if "gallery_loading" in str(c["conditions"]))
+    check("step shell: Enter on dashboard -> waits for the new page, prints it",
+          run_step(enter, ["x/.ui.main.MainActivity", "x/.ui.main.MainActivity", "x/.ui.artist.ArtistCategoryActivity"]), "x/.ui.artist.ArtistCategoryActivity")
+    check("step shell: launch from home skips the splash and prints the dashboard",
+          run_step(home, ["launcherx/.Home", "x/.ui.main.SplashActivity", "x/.ui.main.SplashActivity", "x/.ui.main.MainActivity"]), "x/.ui.main.MainActivity")
+    check("step shell: splash in front -> waits for it to go",
+          run_step(load, ["x/.ui.main.SplashActivity", "x/.ui.main.MainActivity"]), "x/.ui.main.MainActivity")
 check("start art never needs the Remote entity", "remote.send_command" in yaml.safe_dump(a["script"]["fresco_start_art"]), False)
 sa_top = a["script"]["fresco_start_art"]["sequence"]
 check("start art: ADB unavailable is a top-level gate that logs and stops", ([x.get("action") for x in sa_top[0]["then"] if "action" in x], any("stop" in x for x in sa_top[0]["then"]),
@@ -531,7 +562,7 @@ import shutil, subprocess
 if shutil.which("sh"):
     def run_prompt(line, age):
         # Swap the TV-only commands for fakes; the shell logic is what is tested.
-        sh = pcmd.replace("sleep 2;", "").replace("logcat -d -v epoch -s ShutOff:*", f"printf '%s\\n' {line}") \
+        sh = pcmd.replace("sleep 0.7;", "").replace("sleep 0.3;", "").replace("logcat -d -v epoch -s ShutOff:*", f"printf '%s\\n' {line}") \
                  .replace("$(date +%s)", str(1765233200 + age)).replace("input keyevent 23", "true")
         return subprocess.run(["sh", "-c", sh], capture_output=True, text=True).stdout.strip()
     q = lambda *ls: " ".join("'" + l + "'" for l in ls)
