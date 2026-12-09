@@ -903,14 +903,33 @@ script:
             # So a TV that comes back on into Gallery's art page needs one Enter, not
             # the whole sequence. Every Enter follows a check that a Gallery screen is
             # in front, so a failed launch can never press Enter on the home screen.
+            #
+            # Speed (2026-12-09): each step is one ADB round trip that acts, then watches the
+            # TV (every 0.3 s, up to 6 s) until the screen in front changes and is not the
+            # splash, waits tv_settle s so the new page takes keys, and replies with what is
+            # in front. That reply is the next round's answer, so only round 1 asks first.
+            # Was fixed sleeps (8 s after launch, 4 s after each Enter): about 20 s from home.
             sequence:
+              - variables:
+                  # Shell prefix: T prints the top activity; B = what was in front before the key.
+                  tv_before: "T(){ dumpsys activity activities | grep -m1 topResumedActivity; }; B=$(T);"
+                  tv_settle: 1
+                  # Shell suffix: poll until the screen in front is new and not the splash
+                  # (6 s cap keeps the command under the ADB integration's ~10 s cut-off), settle, print it.
+                  tv_after: >-
+                    E=$(($(date +%s)+6)); while [ $(date +%s) -lt $E ]; do sleep 0.3; R=$(T);
+                    case "$R" in "$B"|*SplashActivity*) ;; *) break;; esac; done; sleep {{ tv_settle }}; T
               - repeat:
                   sequence:
-                    - action: androidtv.adb_command
-                      target:
-                        entity_id: media_player.your_tv_adb_player
-                      data:
-                        command: dumpsys activity activities | grep -m1 topResumedActivity
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.index == 1 }}"
+                      then:
+                        - action: androidtv.adb_command
+                          target:
+                            entity_id: media_player.your_tv_adb_player
+                          data:
+                            command: dumpsys activity activities | grep -m1 topResumedActivity
                     - variables:
                         screen: >-
                           {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
@@ -932,33 +951,30 @@ script:
                               target:
                                 entity_id: media_player.your_tv_adb_player
                               data:
-                                command: input keyevent 23
-                            - delay:
-                                seconds: 4
+                                command: "{{ tv_before }} input keyevent 23; {{ tv_after }}"
                         - conditions: "{{ screen == 'gallery_loading' }}"
                           sequence:
-                            - delay:
-                                seconds: 3
+                            - action: androidtv.adb_command
+                              target:
+                                entity_id: media_player.your_tv_adb_player
+                              data:
+                                command: "{{ tv_before }} {{ tv_after }}"
                         - conditions: "{{ screen == 'tv_input' and takeover | default(false) | bool }}"
                           sequence:
                             - action: androidtv.adb_command
                               target:
                                 entity_id: media_player.your_tv_adb_player
                               data:
-                                command: input keyevent 3
-                            - delay:
-                                seconds: 2
+                                command: "{{ tv_before }} input keyevent 3; {{ tv_after }}"
                         - conditions: "{{ screen == 'home' or (screen == 'other' and takeover | default(false) | bool) }}"
                           sequence:
                             - action: androidtv.adb_command
                               target:
                                 entity_id: media_player.your_tv_adb_player
                               data:
-                                command: "am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }}"
-                            - delay:
-                                seconds: 8
+                                command: "{{ tv_before }} am start -n {{ states('input_text.fresco_gallery_launch') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery/.ui.main.SplashActivity' }} >/dev/null; {{ tv_after }}"
                   # Re-reads the last answer from the TV (the variables above are local
-                  # to each round). Stops on the slideshow, on another app or input when not
+                  # to each round; after an action it is the step's own closing report). Stops on the slideshow, on another app or input when not
                   # taking over, or after 8 rounds (Gallery 3.01, 2026-12-08: dashboard, category grid,
                   # image grid = 3 Enters, so a full launch from an HDMI input needs 6).
                   until: >-
@@ -988,14 +1004,18 @@ script:
               # If the last PROMPT_ line is PROMPT_SHOW and is under 60 s old, press
               # Enter (= YES: the user chose to let Gallery pause the TV's auto power-off
               # during art; HA's own off timer still turns the TV off). No prompt, no key.
+              # The log is read every 0.3 s (up to 12 reads, about 4 s) instead of once after
+              # a fixed 2 s, and Enter waits 0.7 s after the line so the dialog has focus.
               - action: androidtv.adb_command
                 target:
                   entity_id: media_player.your_tv_adb_player
                 data:
                   command: >-
-                    sleep 2; L=$(logcat -d -v epoch -s ShutOff:* | tail -n 20 | grep PROMPT_ | tail -n 1);
-                    case "$L" in *PROMPT_SHOW*) set -- $L; T=${1%%.*};
-                    [ $(( $(date +%s) - T )) -lt 60 ] && input keyevent 23 && echo fresco_prompt_yes;; esac; true
+                    n=0; while [ $n -lt 12 ]; do n=$((n+1));
+                    L=$(logcat -d -v epoch -s ShutOff:* | tail -n 20 | grep PROMPT_ | tail -n 1);
+                    case "$L" in *PROMPT_SHOW*) set -- $L; S=${1%%.*};
+                    if [ $(( $(date +%s) - S )) -lt 60 ]; then sleep 0.7; input keyevent 23; echo fresco_prompt_yes; break; fi;; esac;
+                    sleep 0.3; done; true
               - if:
                   - condition: template
                     value_template: "{{ 'fresco_prompt_yes' in (state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string) }}"
