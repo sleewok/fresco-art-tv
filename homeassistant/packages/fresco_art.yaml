@@ -906,14 +906,14 @@ script:
             #
             # Speed (2026-12-09): each step is one ADB round trip that acts, then watches the
             # TV (every 0.3 s, up to 6 s) until the screen in front changes and is not the
-            # splash, waits tv_settle s so the new page takes keys, and replies with what is
+            # splash, waits tv_settle s (0.5) so the new page takes keys, and replies with what is
             # in front. That reply is the next round's answer, so only round 1 asks first.
             # Was fixed sleeps (8 s after launch, 4 s after each Enter): about 20 s from home.
             sequence:
               - variables:
                   # Shell prefix: T prints the top activity; B = what was in front before the key.
                   tv_before: "T(){ dumpsys activity activities | grep -m1 topResumedActivity; }; B=$(T);"
-                  tv_settle: 1
+                  tv_settle: 0.5
                   # Shell suffix: poll until the screen in front is new and not the splash
                   # (6 s cap keeps the command under the ADB integration's ~10 s cut-off), settle, print it.
                   tv_after: >-

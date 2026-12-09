@@ -2,7 +2,7 @@
 # Times the Gallery start-art steps exactly as HA's script.fresco_start_art sends them
 # (2026-12-09 version), from the home screen to the slideshow, on the TV itself.
 # Usage: adb push measure-start-art.sh /data/local/tmp/ && adb shell sh /data/local/tmp/measure-start-art.sh [settle_s]
-SETTLE=${1:-1}
+SETTLE=${1:-0.5}
 GP=com.mk.tv.gallery
 up(){ cut -d' ' -f1 /proc/uptime; }
 T(){ dumpsys activity activities | grep -m1 topResumedActivity; }
