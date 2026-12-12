@@ -2078,13 +2078,16 @@ script:
         continue_on_error: true
       # An empty or missing reply is written as a message. The text is cut to 255
       # characters, because input_text.set_value fails on anything longer.
+      # `grep -m1` exits at the first match and closes the pipe, so dumpsys often adds
+      # "Failed to write while dumping service activity: Broken pipe" after the answer. It is
+      # noise, not an error (the answer before it is complete), so it is cut from what is shown.
       - action: input_text.set_value
         target:
           entity_id: input_text.fresco_debug_screen
         data:
           value: >-
             {% set r = state_attr('media_player.your_tv_adb_player', 'adb_response') | default('', true) | string %}
-            {% set r = r.splitlines() | map('trim') | join(' ') | trim %}
+            {% set r = r.splitlines() | map('trim') | join(' ') | regex_replace(' ?Failed to write while dumping.*$', '') | trim %}
             {{ (now().strftime('%H:%M:%S') ~ ' ' ~ (r if r != '' else '(no answer from the TV)'))[:255] }}
 
   # Sends input_number.fresco_debug_level to the TV's picture backlight. mark: true, so the
