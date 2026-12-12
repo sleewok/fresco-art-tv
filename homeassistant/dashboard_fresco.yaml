@@ -11,6 +11,8 @@
 # entity it names is created by the package.
 # Sensor health (sensor.fresco_health_status) shows on Control and Status; the alert switch and
 # thresholds are on Status ("Sensor alerts"); the test-alert button is on Debug.
+# Pause art (state, Pause / Resume buttons, length, "pause when I turn the TV off") is its own
+# group on Control; the paused state and end time are also on Status.
 # Built-in cards only. Sections views wrap to one column on a phone, so the first section
 # (the everyday controls) is what you see first there.
 views:
@@ -132,6 +134,72 @@ views:
             entity: input_boolean.fresco_resume_enabled
             name: Resume Gallery when TV turns on
             icon: mdi:play-circle-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+
+      # Pause art: a snooze for the motion wake. Not gated on the master switch (manual controls).
+      - type: grid
+        cards:
+          - type: heading
+            heading: Pause art
+            heading_style: title
+            icon: mdi:pause-circle-outline
+          - type: markdown
+            content: >-
+              While art is paused, motion does not wake the TV or start art. **Pause art
+              now** sets the end time (the pause length below, from now) and, if art or the
+              home screen is in front, turns the TV off; an app or input in front is left
+              alone. Turning the TV off by hand starts a pause too (switch below), and
+              switching it on by hand ends it.
+          - type: tile
+            entity: binary_sensor.fresco_art_paused
+            name: Art paused (until)
+            icon: mdi:pause-circle-outline
+            state_content:
+              - state
+              - until
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_pause_art
+            name: Pause art now (turns the TV off if art or home is showing)
+            icon: mdi:pause-circle
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_pause_art
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: script.fresco_resume_art_now
+            name: Resume art now (end the pause)
+            icon: mdi:play-circle
+            tap_action:
+              action: perform-action
+              perform_action: script.fresco_resume_art_now
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_number.fresco_pause_hours
+            name: Pause length (hours)
+            icon: mdi:timer-pause-outline
+            features:
+              - type: numeric-input
+                style: buttons
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_pause_on_manual_off
+            name: Pause art when I turn the TV off by hand
+            icon: mdi:television-pause
             features:
               - type: toggle
             features_position: bottom
@@ -665,6 +733,12 @@ views:
                 name: Motion
               - entity: binary_sensor.fresco_auto_on_allowed_now
                 name: Motion may turn TV on
+              - entity: binary_sensor.fresco_art_paused
+                name: Art paused
+              - type: attribute
+                entity: binary_sensor.fresco_art_paused
+                attribute: until
+                name: Art paused until
               - type: simple-entity
                 entity: input_number.fresco_stay_on
                 name: Stays on after room clears (min)
@@ -1821,6 +1895,11 @@ views:
                 - automation.fresco_remember_gallery_at_shutdown
                 - automation.fresco_resume_gallery_on_power_on
                 - automation.fresco_read_tv_input
+                - script.fresco_pause_art
+                - script.fresco_resume_art_now
+                - automation.fresco_pause_after_manual_off
+                - automation.fresco_end_pause_on_power_on
+                - binary_sensor.fresco_art_paused
                 - media_player.your_tv_remote_player
                 - sensor.fresco_current_input
                 - binary_sensor.your_motion_sensor

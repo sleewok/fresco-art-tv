@@ -22,7 +22,7 @@ The automation reacts to one motion sensor and (optionally) one light sensor. It
 ### The chain
 
 1. **Motion.** The sensor reports motion. Home Assistant sees it within roughly 1 to 5 seconds (README). A sensor coming back from `unavailable` or `unknown` is not treated as motion.
-2. **Checks.** `Fresco - Motion On` runs only if the master switch is on, the time is outside an enabled quiet window, and the TV is either off or already on an input or app that you allowed motion to take over (section 3).
+2. **Checks.** `Fresco - Motion On` runs only if the master switch is on, the time is outside an enabled quiet window, the art is not paused (section 3, "Pause art") and the TV is either off or already on an input or app that you allowed motion to take over (section 3).
 3. **Wake.** If the TV is off, the automation sends the Android TV Remote power-on and the ADB wake command (default `input keyevent 224`). It waits up to 20 s for the TV to leave `off` / `unavailable`; if it has not, it wakes it a second time and waits up to 25 s more. After 45 s without a wake it writes a line to the logbook and stops. Once awake it waits until the TV reports an app (up to 15 s) and pauses 3 s.
 4. **Art.** It runs `script.fresco_start_art` with takeover on: whatever is in front is replaced. What happens depends on the art method (Gallery app, Screensaver or Custom app, section 3). Every way out without art writes a reason to the logbook.
 5. **Backlight.** When art is confirmed in front, the TV's picture backlight is set to `sensor.fresco_backlight_level`, which comes from the room light. From then on, when the target level changes (steps of 5), the automation waits 10 s and applies it, but only while art is in front.
@@ -90,6 +90,16 @@ The everyday tab.
 | Undo last keyframe change | `script.fresco_learn_undo`. One level: undoes the last learn, forget or clear. | |
 | Resume Gallery when TV turns on | `input_boolean.fresco_resume_enabled`. Off disables resume (section 3). | On (default) |
 
+**Pause art** (a snooze for the motion wake; section 3 explains it)
+
+| Label | What it does | Sensible values |
+| --- | --- | --- |
+| Art paused (until) | `binary_sensor.fresco_art_paused`: On while the pause end time is in the future, with the end time (HH:MM) | |
+| Pause art now (turns the TV off if art or home is showing) | `script.fresco_pause_art`. Sets the end time to now plus the pause length. If art or the home screen is in front and the TV is on, it also sends the TV to sleep (the same sleep command as the off timer). An app or input in front is left alone: only the pause is set. A line in the logbook says which. | Press when you do not want art |
+| Resume art now (end the pause) | `script.fresco_resume_art_now`. Ends the pause at once. It does not start art; the next motion does. | |
+| Pause length (hours) | `input_number.fresco_pause_hours`, 0.5 to 12 in steps of 0.5. Used by Pause art now and by the pause after a hand switch-off. | 2 (default) |
+| Pause art when I turn the TV off by hand | `input_boolean.fresco_pause_on_manual_off`. On: when the TV goes off and the package did not do it, a pause starts. | On (default) |
+
 **Right now** (read-only, except the last tile)
 
 | Label | Shows |
@@ -135,7 +145,7 @@ Window 1 and Window 2, each with "Window n enabled" and "From" / "To" times. Bel
 
 ### Status
 
-Read-mostly. "Everything at a glance" lists the TV, the detected input and whether motion may take it over, art showing, motion, whether auto-on is allowed, stay-on, room light (raw and smoothed), target backlight, the manual slider, "Backlight is at an art level", "Gallery was running at last shutdown", sensor health, sensor battery and "Hours since the sensor last reported". Then 48-hour history graphs.
+Read-mostly. "Everything at a glance" lists the TV, the detected input and whether motion may take it over, art showing, motion, whether auto-on is allowed, whether art is paused and until when, stay-on, room light (raw and smoothed), target backlight, the manual slider, "Backlight is at an art level", "Gallery was running at last shutdown", sensor health, sensor battery and "Hours since the sensor last reported". Then 48-hour history graphs.
 
 Editable on this tab:
 
@@ -153,7 +163,21 @@ Manual tests. **Every button acts on the real TV.** Read-only tests come first (
 
 ### Master switch
 
-`Automation (master switch)` is the safety switch. Off: nothing wakes the TV, nothing turns it off, nothing changes the backlight automatically, resume does nothing. It is the right thing to switch off for a film night or while testing. It is not switched by Load defaults, and it starts off. The sensor alerts and the manual backlight slider ignore it.
+`Automation (master switch)` is the safety switch. Off: nothing wakes the TV, nothing turns it off, nothing changes the backlight automatically, resume does nothing. It is the right thing to switch off for a film night or while testing. It is not switched by Load defaults, and it starts off. The sensor alerts, the manual backlight slider and the pause controls (Pause art now, Resume art now, the pause after a hand switch-off) ignore it.
+
+### Pause art
+
+A snooze. Without it the only way to stop art waking the TV is the master switch, which stops everything. While art is **paused** (`binary_sensor.fresco_art_paused` is on), `Fresco - Motion On` does nothing except write one line to the logbook ("Motion on: art is paused until 14:20, so nothing was done"). Nothing else changes: the off timer, the backlight, the manual slider and the alerts keep working, and a TV that is on stays on until the timer sleeps it.
+
+A pause is a time: `input_datetime.fresco_paused_until`. It is on while that time is in the future; an unset, empty or past value is "not paused". It starts three ways:
+
+- **Pause art now** (Control): end time = now + "Pause length". If art or the home screen is in front (the same rule as the off timer) and the TV is on, the TV is sent to sleep with the sleep command; with another app or input in front the TV is not touched. Either way the logbook says what happened ("Pause: art paused until 14:20, TV turned off", "... TV left on (an app is in front)" or "... TV was already off").
+- **You turn the TV off by hand** (remote, the TV's own button, voice) with "Pause art when I turn the TV off by hand" on: `Fresco - Pause After Manual Off` sets the same end time and logs "Pause: TV turned off by hand, art paused until 14:20", but only if the TV is still off 15 seconds later, so a short off and on blip or a quick power cycle by hand starts nothing. It tells your off from the package's by a stamp, `input_datetime.fresco_last_auto_off`: the off timer, Pause art now and the Debug Sleep TV button all write the time into it just before they send the sleep command, and an off within 45 seconds of it is not manual. A TV that drops off the network (`unavailable`), the Remote entity repeating "off" while the TV is already off, and an off that follows `unavailable` or `unknown` never start a pause. A pause that is already running is never shortened by a later hand switch-off. The TV's own scheduled power-off cannot be told from you pressing the button, so it also starts a pause.
+- By hand: set the end time helper yourself.
+
+It **ends** when the time passes (motion is allowed again from the second the end time is reached; the dashboard tile can show "paused" for up to a minute longer), with **Resume art now**, or when you **switch the TV on by hand** (`Fresco - End Pause On Power-On`: the same power-on test as resume, and not while the motion automation or start art is running, so the package's own wake is never mistaken for you). "Resume Gallery when TV turns on" still works as before after such a power-on. None of the pause controls look at the master switch (they only record when motion may act); with the master switch off, motion does nothing anyway.
+
+On an existing install the new helpers start at pause length 0.5 h and the "pause when I turn the TV off by hand" switch OFF until you run `Fresco - load defaults` (it writes 2 h and on) or set them by hand. Load defaults never touches the master switch.
 
 ### Quiet windows
 
@@ -228,7 +252,7 @@ How the input is found: the Remote entity reports app id `com.realtek.tv` while 
 
 ### Load defaults: what it overwrites
 
-The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), and every Device setting except the custom launch command. It does not touch the master switch, the manual slider, "Backlight control DISABLED", the art method, the custom launch command or the four internal alert "sent" times.
+The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), the pause length (2 h) and the "pause when I turn the TV off by hand" switch (on), and every Device setting except the custom launch command. It does not touch the master switch, the manual slider, "Backlight control DISABLED", the art method, the custom launch command, the pause end time (a pause in progress stays) or the four internal alert "sent" times.
 
 ---
 
@@ -287,6 +311,8 @@ Because the status is one word, a higher problem hides a lower one (while it say
 
 **Switch art app.** Control, "Art method". Takes effect at the next art start. Switching to Custom app needs the launch command and the app's package in "Art app ids" first.
 
+**Stop art waking the TV for a while.** Control, "Pause art now". Motion is ignored until the pause length has passed (default 2 hours) or you press "Resume art now" or switch the TV on yourself. If you would rather the TV were left alone, turn it off by hand: with "Pause art when I turn the TV off by hand" on, that starts the same pause.
+
 **Stop art coming back after I switch the TV on by hand.** Control, switch off "Resume Gallery when TV turns on".
 
 **A TV that is not a Realtek.** Light and backlight: switch "Backlight control DISABLED" on. The art methods and everything else keep working; the backlight controls then do nothing.
@@ -312,11 +338,13 @@ Because the status is one word, a higher problem hides a lower one (while it say
 - The off timer only switches off from art or the home screen. A TV left on a blank HDMI input stays on.
 - If ADB is unavailable the off timer uses the Remote's `turn_off`, a power toggle that could turn a TV on if Home Assistant's view of it is stale.
 - Quiet windows block auto-on only.
+- A pause stops motion from waking the TV or starting art; it does not stop the off timer, and it does not turn off a TV on an app. Motion is allowed again as soon as the end time passes; only the "Art paused" tile on the dashboard re-checks once a minute. A pause started while Motion On is already running (it can take up to about 90 s to wake the TV) still stops it before art starts.
 - Load defaults overwrites your edits (section 3).
 - Helpers have no initial values: edits survive restarts, but a helper you never set starts at its minimum.
 
 **Quick manual overrides.**
 - Master switch off: nothing automatic happens until you switch it on.
+- Pause art now / Resume art now: snooze or restore the motion wake without touching the master switch.
 - TV remote: switch the TV on or off as normal; with resume on, a power-on after an art shutdown may start art again.
 - "Backlight now": set the picture level directly.
 - Debug, Sleep TV: turns the TV off through the same key the timer uses.
@@ -345,6 +373,7 @@ Because the status is one word, a higher problem hides a lower one (while it say
 | Art level | A backlight value set for art; flagged by `input_boolean.fresco_backlight_overridden`. |
 | Normal backlight | The level for everything that is not art, put back after art. |
 | Stay-on | Minutes without motion before the TV is switched off. |
+| Pause | A snooze: until its end time (`input_datetime.fresco_paused_until`) motion does not wake the TV or start art. `binary_sensor.fresco_art_paused` says whether one is running. |
 | Resume | Starting art again after a hand power-on, if art was running at the last shutdown. |
 | Logbook | The Debug tab's 3-hour "What happened" list: the place that says why art did not start. |
 | Trace | Per-run detail in Settings > Automations & Scenes, "Traces". |
@@ -358,6 +387,9 @@ Because the status is one word, a higher problem hides a lower one (while it say
 | Backlight now | Control, Light and backlight | none | Sets the TV's picture backlight at once |
 | Resume Gallery when TV turns on | Control | on | Art returns after a hand power-on |
 | Stays on after room clears | Control | 15 min | Minutes of no motion before sleep |
+| Pause art now / Resume art now | Control | n/a | Start or end a pause; Pause art now also sleeps the TV if art or home is showing |
+| Pause length (hours) | Control | 2 | Length of a pause (0.5 to 12) |
+| Pause art when I turn the TV off by hand | Control | on | A hand switch-off starts a pause |
 | HDMI 1, 2, 3: motion may take over | Control | off | Whether motion replaces that input when the TV is already on it |
 | AV / Live TV: motion may take over | Control | on | Same, for AV, antenna and unread inputs |
 | An app in front: motion may take over | Control | off | Same, for apps |

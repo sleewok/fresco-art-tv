@@ -10,6 +10,7 @@ A Home Assistant (HA) package that wakes an Android TV art display on motion, st
 - **Per-input rules.** For a TV that is already on an HDMI input, AV or an app, one switch per input decides whether motion may take it over.
 - **Art methods.** "Gallery app" (the Fresco's own app), "Screensaver", or "Custom app".
 - **Resume.** If the TV is switched off while Gallery runs and later switched on by hand, Gallery is brought back.
+- **Pause art.** A snooze: motion does not wake the TV or start art until the pause ends. Start it with a button, or by turning the TV off by hand; switching the TV on by hand ends it.
 - **Sensor-health alerts.** Offline, silent (nothing reported for hours) and low or critical battery, as a persistent notification and a phone push. They only watch and never touch the TV.
 - **A five-tab dashboard**, including a Debug tab with a button for every script and automation.
 
