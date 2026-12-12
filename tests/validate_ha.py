@@ -787,9 +787,9 @@ def all_cards(o):
 
 
 first = views[0]["sections"][0]["cards"]
-first_run = [c for c in first if c.get("type") == "conditional"]
-check("Control view: first section starts with master, art method, manual slider, read button (a first-run hint card may sit after the heading)",
-      [c.get("entity") for c in first if c.get("type") != "conditional"][1:5],
+first_run = [c for c in first if c.get("type") == "conditional" and c["conditions"][0].get("condition") == "numeric_state"]
+check("Control view: first section starts with master, art method, manual slider, read button (a first-run hint card and the Show tips tile may sit after the heading)",
+      [c.get("entity") for c in first if c.get("type") != "conditional" and c.get("entity") != "input_boolean.fresco_show_tips"][1:5],
       ["input_boolean.fresco_automation_enabled", "input_select.fresco_art_method", "input_number.fresco_manual_backlight", "script.fresco_read_backlight"])
 check("Control view: one first-run hint, a conditional markdown card right after the heading",
       (len(first_run), first.index(first_run[0]) if first_run else None, first_run[0]["card"]["type"] if first_run else None), (1, 1, "markdown"))
@@ -803,8 +803,8 @@ check("first-run hint: unset helpers are at their minimum 1 (no initial), Load d
 check("first-run hint names the button and the Status tab (and not a script id)",
       ("Load defaults" in first_run[0]["card"]["content"], "Status tab" in first_run[0]["card"]["content"], "fresco_load" in first_run[0]["card"]["content"]), (True, True, False))
 btns = [c for c in all_cards(dd) if c.get("type") == "button"]
-check("dashboard: exactly one button card, Load defaults, confirmed, at the end of the Status view (Debug uses tiles)",
-      ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), views[3]["sections"][-1]["cards"][-1] is btns[0] if btns else None),
+check("dashboard: exactly one button card, Load defaults, confirmed, at the end of the Status view (Debug uses tiles; only a tips card may follow it)",
+      ([b["tap_action"]["perform_action"] for b in btns], all("confirmation" in b["tap_action"] for b in btns), [c for c in views[3]["sections"][-1]["cards"] if c.get("type") != "conditional"][-1] is btns[0] if btns else None),
       (["script.fresco_load_defaults"], True, True))
 check("dashboard: load defaults is run from one card in the four everyday views",
       sum(1 for v in views[:4] for c in all_cards(v) if "fresco_load_defaults" in yaml.safe_dump(c)), 1)
@@ -975,7 +975,7 @@ for card, t in dbg_taps:
 check("sleep, wake, test backlight, load defaults, takeover start, every force and motion-on/off run have a confirmation", unconf, [])
 check("every automation.trigger button sets skip_condition explicitly", [t for _, t in by_action["automation.trigger"] if not isinstance(t["data"].get("skip_condition"), bool)], [])
 check("read-only tests come first on the tab",
-      [c.get("entity") for c in dbg["sections"][0]["cards"] if c["type"] == "tile"], ["script.fresco_debug_show_screen", "script.fresco_read_backlight", "script.fresco_detect_input"])
+      [c.get("entity") for c in dbg["sections"][0]["cards"] if c["type"] == "tile" and c.get("entity") != "input_boolean.fresco_show_tips"], ["script.fresco_debug_show_screen", "script.fresco_read_backlight", "script.fresco_detect_input"])
 check("Debug tab has a 3 hour logbook and the traces note",
       ([c["hours_to_show"] for c in all_cards(dbg) if c["type"] == "logbook"], "Traces" in yaml.safe_dump(dbg)), ([3], True))
 lb = next(c for c in all_cards(dbg) if c["type"] == "logbook")
@@ -2413,6 +2413,71 @@ check("Control tab: the two buttons run their scripts", sorted(t["perform_action
       ["script.fresco_pause_art", "script.fresco_resume_art_now"])
 check("Status tab shows the paused state", PAUSED in sta, True)
 check("Pause art helpers are in the dashboard's known entities (3n checks they all exist)", sorted({PAUSED, "script.fresco_pause_art", "script.fresco_resume_art_now", P_HOURS, P_MANUAL} - known), [])
+
+print("\n3x. Show tips: one helper, one tile per tab with tips, conditional tips cards, no bracketed explanations left in card names")
+TIPS = "input_boolean.fresco_show_tips"
+def conditionals(o):
+    if isinstance(o, dict):
+        if o.get("type") == "conditional":
+            yield o
+        for v in o.values():
+            yield from conditionals(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from conditionals(v)
+
+
+def tiles(o):
+    if isinstance(o, dict):
+        if o.get("type") == "tile":
+            yield o
+        for v in o.values():
+            yield from tiles(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from tiles(v)
+
+
+tipc = [c for c in conditionals(dd) if any(x.get("entity") == TIPS for x in c["conditions"])]
+check("helper exists, has no initial (the choice survives restarts)", (TIPS.split(".")[1] in a["input_boolean"], "initial" in a["input_boolean"]["fresco_show_tips"]), (True, False))
+check("nothing in the package uses the helper but its own definition (no automation or script switches it or reads it), and the defaults script never touches it",
+      (ART_RAW.count("fresco_show_tips"), "fresco_show_tips" in yaml.safe_dump(a["script"]["fresco_load_defaults"])), (1, False))
+check("every tips card is a conditional on that helper being exactly 'on', wrapping one markdown card, full width",
+      sorted({(c["conditions"][0]["condition"], c["conditions"][0]["state"], len(c["conditions"]), c["card"]["type"], c["grid_options"]["columns"]) for c in tipc}),
+      [("state", "on", 1, "markdown", "full")])
+check("every tips card lists its tips as '**Label**: text' paragraphs (every paragraph starts with a bold label and a colon)",
+      [c["card"]["content"] for c in tipc if not all(re.match(r"\*\*[^*]+\*\*: \S", para) for para in c["card"]["content"].split("\n\n"))], [])
+check("tab -> tips cards -> Show tips tiles: Control 3 / 1, Light 1 / 1, Quiet windows 0 / 0, Status 2 / 1, Debug 5 / 1",
+      [(v["title"], len([c for c in conditionals(v) if c in tipc]), len([t for t in tiles(v) if t.get("entity") == TIPS])) for v in views],
+      [("Control", 3, 1), ("Light and backlight", 1, 1), ("Quiet windows", 0, 0), ("Status", 2, 1), ("Debug", 5, 1)])
+check("the Show tips tile is a toggle named 'Show tips' with the information icon",
+      sorted({(t["name"], t["icon"], t["features"][0]["type"]) for v in views for t in tiles(v) if t.get("entity") == TIPS}),
+      [("Show tips", "mdi:information-outline", "toggle")])
+check("the only conditional cards are the first-run hint and the tips cards", sum(1 for _ in conditionals(dd)) - len(tipc), 1)
+# A name with an explanatory note in brackets is cut off on a one-line tile. These brackets are deliberate (a unit, a format, which tile of a pair,
+# or a short qualifier); everything else was moved into the tips cards.
+KEPT_BRACKETS = {
+    "Automation (master switch)", "Art paused (until)", "Pause length (hours)", "Sensor health (battery)", "Stays on after room clears (min)",
+    "Sensor alerts (notifications)", "Silent after (hours)", "Read current input (ADB)", "Wake command (ADB)", "Sleep command (ADB)",
+    "Art app ids (comma separated)", "Custom art app launch command (ADB)", "TV input (detected)", "Learned keyframes (lux:level)",
+    "Send health alert (delivery)", "Start art (takeover off)", "Start art (takeover ON)", "Run (conditions apply)", "Force (skip conditions)"}
+
+
+def names(o):
+    if isinstance(o, dict):
+        if isinstance(o.get("name"), str):
+            yield o["name"]
+        for v in o.values():
+            yield from names(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from names(v)
+
+
+check("no card or row name has a bracketed note other than the deliberate short ones", sorted({n for n in names(dd) if "(" in n} - KEPT_BRACKETS), [])
+check("every deliberate bracket is still used (no stale entry in the list above)", sorted(KEPT_BRACKETS - {n for n in names(dd)}), [])
+check("dashboard header comment mentions the Show tips switch", ("Show tips" in DASH_RAW.split("\nviews:\n")[0], TIPS in DASH_RAW.split("\nviews:\n")[0]), (True, True))
+
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

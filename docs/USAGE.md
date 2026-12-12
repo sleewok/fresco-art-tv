@@ -73,6 +73,8 @@ If the room is empty at 23:30 and you walk in, nothing happens (quiet window 1).
 
 Labels below are the real ones from `dashboard_fresco.yaml`. On a phone the first section of each tab is shown first.
 
+**Show tips.** Card names are kept short so they are not cut off. The Control, Light and backlight, Status and Debug tabs each have a "Show tips" switch near the top (`input_boolean.fresco_show_tips`; it is the same switch on every tab). Switch it on and a card of tips appears at the end of each section that has notes: the explanations that used to sit in brackets in the names (what "Backlight now" does, that "Sleep TV" turns the TV off, and so on). It is off after install and your choice is kept across restarts. Nothing in the package reads it, and Load defaults never changes it. The tables below describe what each card does; the tips cards say the same in a line each.
+
 ### Control
 
 The everyday tab.
@@ -83,8 +85,9 @@ The everyday tab.
 | --- | --- | --- |
 | Automation (master switch) | `input_boolean.fresco_automation_enabled`. Off stops every part that acts on the TV: wake on motion, the off timer, the lux-driven backlight, restore after art, resume. Not stopped: the manual backlight slider, the shutdown record, the input read, the sensor alerts. It starts off after install and is never switched by Load defaults. | On for normal use |
 | Art method | `input_select.fresco_art_method` (its helper name is "Fresco art app"): Gallery app, Screensaver, Custom app. The change applies the next time art starts. | See section 3 |
-| Backlight now (sets the TV at once) | `input_number.fresco_manual_backlight`, 0 to 100. Moving it sets the TV's picture backlight after 2 s, under any app. The lux-driven apply may overwrite it later when the target level changes. | Any |
+| Backlight now | `input_number.fresco_manual_backlight`, 0 to 100. Moving it sets the TV's picture backlight after 2 s, under any app. The lux-driven apply may overwrite it later when the target level changes. | Any |
 | Read backlight from TV into the slider | Reads the TV's current backlight into the slider without changing the TV. | Use after changing the backlight on the TV itself |
+| Show tips | `input_boolean.fresco_show_tips`. On: the tips cards (see "Show tips" above) are shown. The same switch is near the top of the Light and backlight, Status and Debug tabs. | Off, or on while you learn the dashboard |
 | Learn backlight | `input_boolean.fresco_learning_enabled`. On: changes you make to the backlight while art is showing become keyframes (see "Learning mode" in section 3). Switches itself off after 2 hours and when HA starts. | Off, except while teaching |
 | Last learned / Learning status | Read-only lines: what the last learning action was (kept across restarts), and what the 5-minute check is doing. | |
 | Undo last keyframe change | `script.fresco_learn_undo`. One level: undoes the last learn, forget or clear. | |
@@ -95,8 +98,8 @@ The everyday tab.
 | Label | What it does | Sensible values |
 | --- | --- | --- |
 | Art paused (until) | `binary_sensor.fresco_art_paused`: On while the pause end time is in the future, with the end time (HH:MM) | |
-| Pause art now (turns the TV off if art or home is showing) | `script.fresco_pause_art`. Sets the end time to now plus the pause length. If art or the home screen is in front and the TV is on, it also sends the TV to sleep (the same sleep command as the off timer). An app or input in front is left alone: only the pause is set. A line in the logbook says which. | Press when you do not want art |
-| Resume art now (end the pause) | `script.fresco_resume_art_now`. Ends the pause at once. It does not start art; the next motion does. | |
+| Pause art now | `script.fresco_pause_art`. Sets the end time to now plus the pause length. If art or the home screen is in front and the TV is on, it also sends the TV to sleep (the same sleep command as the off timer). An app or input in front is left alone: only the pause is set. A line in the logbook says which. | Press when you do not want art |
+| Resume art now | `script.fresco_resume_art_now`. Ends the pause at once. It does not start art; the next motion does. | |
 | Pause length (hours) | `input_number.fresco_pause_hours`, 0.5 to 12 in steps of 0.5. Used by Pause art now and by the pause after a hand switch-off. | 2 (default) |
 | Pause art when I turn the TV off by hand | `input_boolean.fresco_pause_on_manual_off`. On: when the TV goes off and the package did not do it, a pause starts. | On (default) |
 
@@ -117,21 +120,21 @@ The everyday tab.
 
 - "HDMI 1: motion may take over", "HDMI 2: ...", "HDMI 3: ..."
 - "AV / Live TV: motion may take over" (also used for any other input, and for an input that could not be read)
-- "An app in front (YouTube, ...): motion may take over"
+- "An app in front: motion may take over" (covers any app, such as YouTube)
 
 ### Light and backlight
 
 | Label | What it does |
 | --- | --- |
-| Backlight control DISABLED (turn on if this is not a Realtek TV) | `input_boolean.fresco_backlight_control_disabled`. On: the TV's backlight is never read or set. Off (default): backlight control on. |
-| Backlight now (sets the TV at once) | Same slider as on Control |
+| Backlight control DISABLED | `input_boolean.fresco_backlight_control_disabled`. Turn it on if this is not a Realtek TV. On: the TV's backlight is never read or set. Off (default): backlight control on. |
+| Backlight now | Same slider as on Control |
 | Read backlight from TV into the slider | Same button as on Control |
 | Learning (switch, last learned, status, Undo) | Same as on Control |
 | Forget the keyframe nearest the current light | `script.fresco_learn_forget_nearest`. Removes the one saved keyframe whose room light is closest to now. |
 | Clear ALL keyframes | `script.fresco_learn_clear`, with a confirmation. Undo brings them back once. |
 | Backlight against room light (chart) | Needs the ApexCharts Card from HACS. Learned curve, plain curve (dashed), your keyframes and the current light and target. Data from `sensor.fresco_backlight_curve`. |
 | Learned keyframes | A table of the saved points (room light, backlight) and what the target is now. |
-| Normal backlight (outside art) | `input_number.fresco_normal_backlight`, default 70. Put back after art; also the level used while the light sensor is unavailable. Changing it does not move the TV by itself. |
+| Normal backlight | `input_number.fresco_normal_backlight`, default 70: the level outside art. Put back after art; also the level used while the light sensor is unavailable. Changing it does not move the TV by itself. |
 | Lux low | Room light at or below this gives the minimum backlight. Default 10 |
 | Lux high | Room light at or above this gives the maximum backlight. Default 500 |
 | Min backlight | Dark-end level. Default 0 |
@@ -151,7 +154,7 @@ Editable on this tab:
 
 - **Sensor alerts**: "Sensor alerts (notifications)" switch, "Battery low below", "Battery critical below", "Silent after (hours)" (section 4).
 - **Device settings**: text boxes for the TV-specific values (home screen app ids, TV-input app id, read-input command, wake command, sleep command, Gallery package and launch component, screensaver package, "Art app ids (comma separated)", "Custom art app launch command (ADB)"). An empty box means the built-in default (the onn Fresco's). Defaults and meanings: [CONFIG-POINTS.md](CONFIG-POINTS.md) section 2.
-- **Maintenance**: "Load defaults (overwrites settings)", behind a confirmation. See the warning in section 3.
+- **Maintenance**: "Load defaults" (it overwrites your settings), behind a confirmation. See the warning in section 3.
 
 ### Debug
 
@@ -252,7 +255,7 @@ How the input is found: the Remote entity reports app id `com.realtek.tv` while 
 
 ### Load defaults: what it overwrites
 
-The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), the pause length (2 h) and the "pause when I turn the TV off by hand" switch (on), and every Device setting except the custom launch command. It does not touch the master switch, the manual slider, "Backlight control DISABLED", the art method, the custom launch command, the pause end time (a pause in progress stays) or the four internal alert "sent" times.
+The Status tab text only names some of it. `script.fresco_load_defaults` resets: both quiet windows (window 1 on 23:00 to 07:00, window 2 off 13:00 to 15:00), stay-on 15, lux 10 and 500, backlight min 0 and max 100, normal backlight 70, "Art app ids", the resume switch (on), all five takeover switches, the sensor-alert switch (on) and its three thresholds (20, 10, 6 h), the pause length (2 h) and the "pause when I turn the TV off by hand" switch (on), and every Device setting except the custom launch command. It does not touch the master switch, the manual slider, "Backlight control DISABLED", the "Show tips" switch, the art method, the custom launch command, the pause end time (a pause in progress stays) or the four internal alert "sent" times.
 
 ---
 
@@ -281,7 +284,7 @@ Because the status is one word, a higher problem hides a lower one (while it say
 - Switch off "Sensor alerts (notifications)" on the Status tab to silence everything, including the "is back" message. The TV automation is unaffected, and the alerts work with the master switch off. Resets and dismissals still happen.
 - Change the three thresholds in the same group. Setting both battery thresholds to 1 effectively disables battery alerts (the status needs a battery below that).
 - The 10-minute offline delay and the 24-hour reminder are fixed in the automation `Fresco - Sensor Health Alert`.
-- Debug tab, "Send TEST alert (pushes to your phone)", sends one clearly labelled test through the real path. It records nothing and also works with alerts off.
+- Debug tab, "Send TEST alert" (it pushes to your phone), sends one clearly labelled test through the real path. It records nothing and also works with alerts off.
 
 ---
 
@@ -393,6 +396,7 @@ Because the status is one word, a higher problem hides a lower one (while it say
 | HDMI 1, 2, 3: motion may take over | Control | off | Whether motion replaces that input when the TV is already on it |
 | AV / Live TV: motion may take over | Control | on | Same, for AV, antenna and unread inputs |
 | An app in front: motion may take over | Control | off | Same, for apps |
+| Show tips | Control, Light and backlight, Status, Debug | off | Shows the tips cards (the notes behind the short card names) |
 | Backlight control DISABLED | Light and backlight | off | On: never touch the TV's backlight |
 | Normal backlight | Light and backlight | 70 | Level outside art; fallback with no light reading |
 | Lux low / Lux high | Light and backlight | 10 / 500 lx | Ends of the light-to-backlight curve |
