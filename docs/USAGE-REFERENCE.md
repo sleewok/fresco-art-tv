@@ -26,6 +26,7 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `input_datetime.fresco_last_auto_off` | date and time | Internal: when the package last sent the TV to sleep (off timer, Pause art now, Debug Sleep TV). An off within 45 s of it is not "by hand" |
 | `input_number.fresco_pause_hours` | 0.5 to 12 | Length of a pause; Load defaults sets 2 |
 | `input_boolean.fresco_pause_on_manual_off` | on / off | A TV switched off by hand starts a pause; Load defaults sets on |
+| `input_boolean.fresco_show_tips` | on / off | Dashboard only: shows the tips cards (the notes behind the short card names) on Control, Light and backlight, Status and Debug. Nothing else reads it; Load defaults never changes it; no initial value, so it keeps its state across restarts |
 | `binary_sensor.fresco_off_eligible` | on / off | Art showing, or the home screen in front. The off timer needs this. (Not on the dashboard.) |
 | `sensor.fresco_lux_smoothed` | lx, or `unavailable` | Running average of the raw lux; `unavailable` when the light sensor gives no number |
 | `sensor.fresco_backlight_level` | 0 to 100 | Target level (log curve, rounded to 5, plus the learned keyframe corrections, rounded to 1, when there are keyframes); the normal backlight when the smoothed lux is unavailable |
@@ -60,7 +61,7 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 
 ## Debug tab, button by button
 
-Every button acts on the real TV unless noted. "Asks" means a confirmation dialog.
+Every button acts on the real TV unless noted. "Asks" means a confirmation dialog. The short names carry no warnings: switch on "Show tips" (near the top of the tab) for a tips card at the end of each section, which repeats what the brackets in the names used to say (for example that Sleep TV turns the TV off).
 
 | Label | What it does | Asks |
 | --- | --- | --- |
@@ -68,27 +69,27 @@ Every button acts on the real TV unless noted. "Asks" means a confirmation dialo
 | Read backlight from TV | Same as on Control: copies the TV's backlight into the slider | no |
 | Read TV input | Reads `current_source` and stores it | no |
 | Start art (takeover off) | Resume-style start: acts only from the home screen or a Gallery screen | no |
-| Start art (takeover ON, replaces the app in front) | Motion-style start: replaces whatever is in front | yes |
-| Apply lux-driven backlight (only while art is in front) | Sends "Target backlight" to the TV if art is in front | no |
+| Start art (takeover ON) | Motion-style start: replaces the app in front | yes |
+| Apply lux-driven backlight | Acts only while art is in front: sends "Target backlight" to the TV if art is in front | no |
 | Test level + Set TV backlight to the test level | Sends the test level to the TV whatever is in front and marks it as away from normal | yes |
 | Restore normal backlight | Puts the normal level back if the conditions hold | no |
 | Check the TV for a manual backlight change | One learning check now (same as the 5-minute one; stops silently unless every learning condition holds) | no |
-| Load defaults (overwrites settings) | See USAGE.md section 3 | yes |
+| Load defaults | Overwrites your settings. See USAGE.md section 3 | yes |
 | Motion on: Run (conditions apply) | Runs the automation; if its checks pass it wakes the TV and starts art | yes |
 | Motion on: Force (skip conditions) | Skips the checks: wakes the TV and replaces what is in front | yes |
 | Off after stay-on time: Run | If its checks pass, the TV goes to sleep now. No Force button on purpose | yes |
 | Apply lux-driven backlight: Run / Force | Force skips the master-switch check | Force asks |
 | Restore normal backlight after art: Run / Force | Force skips the master and flag checks | Force asks |
 | Learning poll: Run | Runs the 5-minute poll once; stops at its condition unless learning is on | no |
-| Set manual backlight: Run, and "Backlight now (REALLY sets the TV)" | Run normally stops at its condition (it needs the slider's new value); move the slider to test | no |
+| Set manual backlight: Run, and "Backlight now" | Moving the slider really sets the TV. Run normally stops at its condition (it needs the slider's new value); move the slider to test | no |
 | Remember Gallery at shutdown: Run | Normally stops at its condition. No Force (it would overwrite the shutdown time) | no |
 | Read TV input: Run | Runs the read-only read | no |
 | Resume Gallery on power-on: Run / Force | Force clears the pending flag and starts art (only from the home screen or Gallery) | Force asks |
-| Wake TV (turns the TV on) | The wake command (default ADB key 224) | yes |
-| Sleep TV (turns the TV OFF) | The sleep command (default ADB key 223), the key the timer uses | yes |
+| Wake TV | Turns the TV on: the wake command (default ADB key 224) | yes |
+| Sleep TV | Turns the TV OFF: the sleep command (default ADB key 223), the key the timer uses | yes |
 | HOME key, BACK key | One key through the Android TV Remote | no |
-| Open Gallery (leaves the current app) | Launches Gallery's first screen over ADB | no |
-| Send TEST alert (pushes to your phone) | One labelled test through the real alert path; records nothing | yes |
+| Open Gallery | Leaves the current app: launches Gallery's first screen over ADB | no |
+| Send TEST alert | Pushes to your phone: one labelled test through the real alert path; records nothing | yes |
 | Sensor health alert: Run | If a real problem is open and due, sends a real alert | yes |
 | Sensor health recovery: Run | If an alert has cleared, sends the "is back" message | yes |
 

@@ -172,6 +172,13 @@ input_boolean:
     # the defaults script switches it on.
     name: Fresco pause art when I turn the TV off by hand
     icon: mdi:television-pause
+  fresco_show_tips:
+    # Dashboard only: ON = the Control, Light, Status and Debug tabs show a "tips" card per
+    # section (the explanations that used to sit in brackets in the card names). No automation
+    # or script uses it and the defaults script never switches it. No `initial:`, so your
+    # choice survives restarts.
+    name: Fresco show tips
+    icon: mdi:information-outline
 
 input_datetime:
   # Internal: when the TV last went from on to off/unavailable (set by automation 4).

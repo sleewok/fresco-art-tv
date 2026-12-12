@@ -13,6 +13,10 @@
 # thresholds are on Status ("Sensor alerts"); the test-alert button is on Debug.
 # Pause art (state, Pause / Resume buttons, length, "pause when I turn the TV off") is its own
 # group on Control; the paused state and end time are also on Status.
+# Show tips: one switch (input_boolean.fresco_show_tips, the "Show tips" tile near the top of the
+# Control, Light and backlight, Status and Debug tabs). The card names are kept short so they do
+# not truncate; the explanatory notes that used to sit in brackets in the names are in a markdown
+# card at the end of each section, shown only while that switch is on (a conditional card).
 # Built-in cards only. Sections views wrap to one column on a phone, so the first section
 # (the everyday controls) is what you see first there.
 views:
@@ -46,9 +50,19 @@ views:
                 **First run: press "Load defaults" once.** The settings start at their
                 minimums (stay-on 1 minute, lux low and high both 1, which turns the
                 backlight curve into a step). Open the Status tab, scroll to the bottom and
-                press "Load defaults (overwrites settings)", or use the same button on the
+                press "Load defaults", or use the same button on the
                 Debug tab. It does not switch the master switch on. This note disappears
                 afterwards.
+            grid_options:
+              columns: full
+          - type: tile
+            entity: input_boolean.fresco_show_tips
+            name: Show tips
+            icon: mdi:information-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
             grid_options:
               columns: full
           - type: tile
@@ -73,7 +87,7 @@ views:
               columns: full
           - type: tile
             entity: input_number.fresco_manual_backlight
-            name: Backlight now (sets the TV at once)
+            name: Backlight now
             icon: mdi:brightness-percent
             features:
               - type: numeric-input
@@ -96,7 +110,7 @@ views:
               columns: full
           - type: tile
             entity: input_boolean.fresco_learning_enabled
-            name: Learn backlight (my changes become keyframes)
+            name: Learn backlight
             icon: mdi:school
             features:
               - type: toggle
@@ -140,6 +154,19 @@ views:
             vertical: false
             grid_options:
               columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Backlight now**: sets the TV's picture backlight at once.
+
+                **Learn backlight**: the changes you make to the backlight while art is showing become keyframes.
+            grid_options:
+              columns: full
 
       # Pause art: a snooze for the motion wake. Not gated on the master switch (manual controls).
       - type: grid
@@ -167,7 +194,7 @@ views:
               columns: full
           - type: tile
             entity: script.fresco_pause_art
-            name: Pause art now (turns the TV off if art or home is showing)
+            name: Pause art now
             icon: mdi:pause-circle
             tap_action:
               action: perform-action
@@ -177,7 +204,7 @@ views:
               columns: full
           - type: tile
             entity: script.fresco_resume_art_now
-            name: Resume art now (end the pause)
+            name: Resume art now
             icon: mdi:play-circle
             tap_action:
               action: perform-action
@@ -204,6 +231,19 @@ views:
               - type: toggle
             features_position: bottom
             vertical: false
+            grid_options:
+              columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Pause art now**: starts the pause, and turns the TV off if art or the home screen is showing.
+
+                **Resume art now**: ends the pause.
             grid_options:
               columns: full
 
@@ -352,12 +392,23 @@ views:
               columns: full
           - type: tile
             entity: input_boolean.fresco_takeover_apps
-            name: "An app in front (YouTube, ...): motion may take over"
+            name: "An app in front: motion may take over"
             icon: mdi:apps
             features:
               - type: toggle
             features_position: bottom
             vertical: false
+            grid_options:
+              columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **An app in front**: covers any app, such as YouTube. Switch it on to let motion take over an app that is in front.
             grid_options:
               columns: full
 
@@ -375,8 +426,18 @@ views:
             heading_style: title
             icon: mdi:brightness-percent
           - type: tile
+            entity: input_boolean.fresco_show_tips
+            name: Show tips
+            icon: mdi:information-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
+          - type: tile
             entity: input_boolean.fresco_backlight_control_disabled
-            name: Backlight control DISABLED (turn on if this is not a Realtek TV)
+            name: Backlight control DISABLED
             icon: mdi:brightness-auto
             features:
               - type: toggle
@@ -386,7 +447,7 @@ views:
               columns: full
           - type: tile
             entity: input_number.fresco_manual_backlight
-            name: Backlight now (sets the TV at once)
+            name: Backlight now
             icon: mdi:brightness-percent
             features:
               - type: numeric-input
@@ -409,7 +470,7 @@ views:
               columns: full
           - type: tile
             entity: input_number.fresco_normal_backlight
-            name: Normal backlight (outside art)
+            name: Normal backlight
             icon: mdi:television
             features:
               - type: numeric-input
@@ -432,7 +493,7 @@ views:
               turns itself off after 2 hours.
           - type: tile
             entity: input_boolean.fresco_learning_enabled
-            name: Learn backlight (my changes become keyframes)
+            name: Learn backlight
             icon: mdi:school
             features:
               - type: toggle
@@ -526,6 +587,23 @@ views:
               - entity: input_number.fresco_backlight_max
                 name: Max backlight
                 icon: mdi:brightness-7
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Backlight control DISABLED**: turn it on if this is not a Realtek TV.
+
+                **Backlight now**: sets the TV's picture backlight at once.
+
+                **Normal backlight**: the backlight level used outside art.
+
+                **Learn backlight**: the changes you make to the backlight while art is showing become keyframes.
+            grid_options:
+              columns: full
 
       - type: grid
         column_span: 2
@@ -715,6 +793,16 @@ views:
             heading: Everything at a glance
             heading_style: title
             icon: mdi:eye-outline
+          - type: tile
+            entity: input_boolean.fresco_show_tips
+            name: Show tips
+            icon: mdi:information-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
           - type: entities
             show_header_toggle: false
             entities:
@@ -867,7 +955,7 @@ views:
               - entity: input_text.fresco_home_app_ids
                 name: Home screen app ids
               - entity: input_text.fresco_input_app_id
-                name: TV-input app id (HDMI / AV)
+                name: TV-input app id
               - entity: input_text.fresco_input_source_command
                 name: Read current input (ADB)
               - entity: input_text.fresco_wake_command
@@ -884,6 +972,17 @@ views:
                 name: Art app ids (comma separated)
               - entity: input_text.fresco_custom_launch_command
                 name: Custom art app launch command (ADB)
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **TV-input app id**: the app id that is in front while the TV is on an HDMI or AV input.
+            grid_options:
+              columns: full
 
       - type: grid
         column_span: 3
@@ -893,7 +992,7 @@ views:
             heading_style: subtitle
             icon: mdi:wrench-outline
           - type: button
-            name: Load defaults (overwrites settings)
+            name: Load defaults
             icon: mdi:restore
             show_state: false
             tap_action:
@@ -903,6 +1002,17 @@ views:
                 text: Overwrite ALL settings with the defaults (quiet windows, stay-on, lux and backlight, art app ids, takeover switches, resume, sensor alerts and thresholds, device settings)? Your edits are lost. The master switch and art method are not changed.
             grid_options:
               columns: 6
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Load defaults**: overwrites your settings with the defaults.
+            grid_options:
+              columns: full
 
   # ------------------------------------------------------------------ Debug
   # Manual tests of every procedure the package has. Everything here acts on the real TV
@@ -922,6 +1032,16 @@ views:
             heading: Debug
             heading_style: title
             icon: mdi:bug-outline
+          - type: tile
+            entity: input_boolean.fresco_show_tips
+            name: Show tips
+            icon: mdi:information-outline
+            features:
+              - type: toggle
+            features_position: bottom
+            vertical: false
+            grid_options:
+              columns: full
           - type: markdown
             content: >-
               **Every button on this tab acts on your real TV.** The read-only tests below
@@ -1039,19 +1159,19 @@ views:
                 name: Showing art
               - type: simple-entity
                 entity: input_boolean.fresco_automation_enabled
-                name: Master switch (automation enabled)
+                name: Master switch
               - type: simple-entity
                 entity: input_boolean.fresco_backlight_overridden
                 name: Backlight is at an art level
               - type: simple-entity
                 entity: input_boolean.fresco_resume_pending
-                name: Resume pending (Gallery was running at shutdown)
+                name: Resume pending
               - type: simple-entity
                 entity: input_number.fresco_manual_backlight
-                name: TV backlight (as last read or set)
+                name: TV backlight
               - type: simple-entity
                 entity: input_number.fresco_last_set_backlight
-                name: Backlight HA last set (learning compares the TV with this)
+                name: Backlight HA last set
               - type: simple-entity
                 entity: input_boolean.fresco_learning_enabled
                 name: Learning switch
@@ -1197,6 +1317,23 @@ views:
                 entity: automation.fresco_sensor_health_recovery
                 name: Sensor health recovery
                 secondary_info: last-triggered
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Master switch**: on means the automation is enabled.
+
+                **Resume pending**: on means Gallery was running when the TV was last shut down.
+
+                **TV backlight**: the backlight as it was last read from the TV or set.
+
+                **Backlight HA last set**: the level Home Assistant last set; learning compares the TV's backlight with this.
+            grid_options:
+              columns: full
 
       # ---- 3. Scripts
       - type: grid
@@ -1233,7 +1370,7 @@ views:
               front. Normally runs after motion has just woken the TV.
           - type: tile
             entity: script.fresco_start_art
-            name: Start art (takeover ON, replaces the app in front)
+            name: Start art (takeover ON)
             icon: mdi:play-circle
             state_content:
               - state
@@ -1257,7 +1394,7 @@ views:
               the automatic run has (it never skips a target at 0, 100, min or max).
           - type: tile
             entity: script.fresco_apply_brightness
-            name: Apply lux-driven backlight (only while art is in front)
+            name: Apply lux-driven backlight
             icon: mdi:brightness-auto
             state_content:
               - state
@@ -1350,10 +1487,11 @@ views:
               and its thresholds (battery low / critical, silent hours), and the device
               settings that have a built-in default (the custom launch command is left
               alone). It never touches the master switch, the art method, the backlight
-              control switch or the open-alert records. Run once after installing.
+              control switch, the Show tips switch or the open-alert records. Run once
+              after installing.
           - type: tile
             entity: script.fresco_load_defaults
-            name: Load defaults (overwrites settings)
+            name: Load defaults
             icon: mdi:restore-alert
             state_content:
               - state
@@ -1364,6 +1502,21 @@ views:
               confirmation:
                 text: Overwrite ALL settings with the defaults (quiet windows, stay-on, lux and backlight, art app ids, takeover switches, resume, sensor alerts and thresholds, device settings)? Your edits are lost. The master switch and art method are not changed.
             vertical: false
+            grid_options:
+              columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Start art (takeover ON)**: replaces the app in front.
+
+                **Apply lux-driven backlight**: acts only while art is in front.
+
+                **Load defaults**: overwrites your settings with the defaults.
             grid_options:
               columns: full
 
@@ -1574,7 +1727,7 @@ views:
               columns: full
           - type: tile
             entity: input_number.fresco_manual_backlight
-            name: Backlight now (REALLY sets the TV)
+            name: Backlight now
             icon: mdi:brightness-percent
             features:
               - type: numeric-input
@@ -1672,6 +1825,17 @@ views:
             vertical: false
             grid_options:
               columns: 6
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Backlight now**: really sets the TV's backlight.
+            grid_options:
+              columns: full
 
       # ---- 5. TV actions
       - type: grid
@@ -1690,7 +1854,7 @@ views:
               ADB is unavailable. Motion on uses this plus the Remote's power-on.
           - type: tile
             entity: script.fresco_debug_wake
-            name: Wake TV (turns the TV on)
+            name: Wake TV
             icon: mdi:television-play
             state_content:
               - state
@@ -1709,7 +1873,7 @@ views:
               turns off within about 3 s.
           - type: tile
             entity: script.fresco_debug_sleep
-            name: Sleep TV (turns the TV OFF)
+            name: Sleep TV
             icon: mdi:television-off
             state_content:
               - state
@@ -1758,7 +1922,7 @@ views:
               art uses from the home screen. It leaves whatever app is in front.
           - type: tile
             entity: script.fresco_debug_open_gallery
-            name: Open Gallery (leaves the current app)
+            name: Open Gallery
             icon: mdi:image-frame
             state_content:
               - state
@@ -1767,6 +1931,21 @@ views:
               action: perform-action
               perform_action: script.fresco_debug_open_gallery
             vertical: false
+            grid_options:
+              columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Wake TV**: turns the TV on.
+
+                **Sleep TV**: turns the TV OFF.
+
+                **Open Gallery**: leaves the app that is in front now.
             grid_options:
               columns: full
 
@@ -1786,7 +1965,7 @@ views:
               switched off. Asks first, because it pushes to your phone.
           - type: tile
             entity: script.fresco_debug_health_test
-            name: Send TEST alert (pushes to your phone)
+            name: Send TEST alert
             icon: mdi:bell-alert-outline
             state_content:
               - state
@@ -1849,6 +2028,17 @@ views:
               confirmation:
                 text: Run the sensor health recovery check now? If an alert has cleared, it sends a "sensor is back" message to your phone.
             vertical: false
+            grid_options:
+              columns: full
+          - type: conditional
+            conditions:
+              - condition: state
+                entity: input_boolean.fresco_show_tips
+                state: "on"
+            card:
+              type: markdown
+              content: |-
+                **Send TEST alert**: pushes to your phone.
             grid_options:
               columns: full
 

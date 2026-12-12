@@ -70,7 +70,7 @@ Run once after installing (the Control tab shows a hint until you do); running i
 | Art app ids (`input_text.fresco_art_app_ids`) | `com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui` |
 | The eight device settings with a default (section 2) | the defaults listed there |
 
-The master switch `input_boolean.fresco_automation_enabled` starts off and is switched on by you.
+The master switch `input_boolean.fresco_automation_enabled` starts off and is switched on by you. The dashboard's "Show tips" switch (`input_boolean.fresco_show_tips`, off until you switch it on) is also never touched by Load defaults and has no setting to edit: it only shows or hides the tips cards.
 
 **Before you press Load defaults on a fresh install** the numeric helpers hold their minimums: stay-on 1 minute and lux low / lux high both 1, which turns the backlight curve into a step. Press it once. The dashboard Control tab shows a "First run" hint (lux low and lux high both still at 1) until you have; edits to lux low or high make it disappear.
 
