@@ -69,6 +69,17 @@
 #     They never turn it off and never set a level.
 #   - The TV turns off after "stay on" minutes without motion.
 #
+#   - Pause art (fresco_pause_*, binary_sensor.fresco_art_paused): a snooze, so a TV you
+#     turned off (or do not want art on today) is not woken by the next motion. While paused,
+#     Motion On does nothing but write a line to the logbook. A pause starts three ways: the
+#     "Pause art" script (sets the end time to now + "pause hours" and, if art or the home
+#     screen is in front, sends the TV to sleep), the automation "Pause After Manual Off"
+#     (the TV went off and the package did not do it: every TV-off path of this package
+#     first stamps input_datetime.fresco_last_auto_off), or by hand (the end-time helper). It
+#     ends when the time passes, with "Resume art now", or when you switch the TV on by hand
+#     (automation "End Pause On Power-On"). The pause is bookkeeping about WHEN motion may
+#     act, so, like the manual backlight slider, its controls ignore the master switch.
+#
 #   - Sensor health (fresco_health_*): the motion/light sensor provides both the motion that
 #     wakes the TV and the lux that sets the backlight, so a dead sensor fails silently.
 #     sensor.fresco_health_status says OK / Offline / Silent / Battery low / Battery
@@ -154,6 +165,13 @@ input_boolean:
   fresco_takeover_apps:
     name: Fresco motion may take over an app
     icon: mdi:apps
+  fresco_pause_on_manual_off:
+    # ON = when the TV goes off and this package did not do it (you used the remote, the
+    # TV's own button, a voice command ...), pause art for "pause hours" so the next motion
+    # does not wake it again (automation "Fresco - Pause After Manual Off"). No `initial:`;
+    # the defaults script switches it on.
+    name: Fresco pause art when I turn the TV off by hand
+    icon: mdi:television-pause
 
 input_datetime:
   # Internal: when the TV last went from on to off/unavailable (set by automation 4).
@@ -161,6 +179,21 @@ input_datetime:
   # resets its own last_changed, so the resume check uses this instead.
   fresco_tv_last_shutdown:
     name: Fresco TV last shutdown
+    has_date: true
+    has_time: true
+  # Internal: when THIS PACKAGE last sent the TV to sleep (the off timer, Pause art, the Debug
+  # sleep button). Stamped just before the sleep command, so "Pause After Manual Off" can
+  # tell the package's own off from yours: an off within 45 s of this is not manual.
+  fresco_last_auto_off:
+    name: Fresco TV last put to sleep by the package
+    has_date: true
+    has_time: true
+  # Pause art: motion does not wake the TV or start art until this time. In the past, or a
+  # fresh helper that was never set (it starts at a past time), means "not paused". An
+  # input_datetime cannot be emptied, so ending a pause writes a time just in the past.
+  # Written by the pause scripts and automations; you may also set it by hand.
+  fresco_paused_until:
+    name: Fresco art paused until
     has_date: true
     has_time: true
   # Quiet windows: motion may not turn the TV on between start and end. A window may
@@ -232,6 +265,15 @@ input_number:
     max: 240
     step: 1
     unit_of_measurement: min
+    mode: box
+  fresco_pause_hours:
+    name: Fresco pause length (hours)
+    # How long a pause lasts (Pause art, and a pause after you turn the TV off by hand): the
+    # end time is set to now + this. The defaults script sets 2. No `initial:`.
+    min: 0.5
+    max: 12
+    step: 0.5
+    unit_of_measurement: h
     mode: box
   fresco_lux_low:
     name: Fresco lux low (minimum backlight at or below)
@@ -451,6 +493,21 @@ template:
           {% set home = (states('input_text.fresco_home_app_ids') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.launcherx,com.google.android.tvlauncher').split(',') | map('trim') | reject('eq', '') | list %}
           {{ is_state('binary_sensor.fresco_showing_art', 'on')
              or state_attr('media_player.your_tv_remote_player', 'app_id') in home }}
+      # Art is paused: input_datetime.fresco_paused_until is a real time in the future. An
+      # unset, unknown, unavailable or past value is not a pause. now() makes this re-render
+      # every minute, so a pause that has run out turns this off within a minute; setting or
+      # clearing the helper updates it at once. The attribute is the end time as HH:MM. This
+      # sensor is for the dashboard: Motion On reads the helper directly (no minute of lag).
+      - name: Fresco art paused
+        unique_id: fresco_art_paused
+        icon: mdi:pause-circle-outline
+        state: >
+          {% set until = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}
+          {{ until is number and until > now().timestamp() }}
+        attributes:
+          until: >
+            {% set until = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}
+            {% if until is number and until > now().timestamp() %}{{ until | timestamp_custom('%H:%M') }}{% endif %}
 
   # -------------------------------------------------------------------------
   # What the TV is on, in one normalised word. Verified live 2026-12-06 on this TV:
@@ -1709,10 +1766,12 @@ script:
   # Fills every setting with its starting value. Run once after installing; running it
   # again overwrites your edits. It writes: both quiet windows, stay-on, lux low / high,
   # backlight min / max / normal, the art app ids, the resume switch, the five takeover
-  # switches, the alert switch with its three thresholds, and (through
-  # fresco_load_device_defaults) the eight device settings that have a built-in default.
+  # switches, the alert switch with its three thresholds, the pause length and the "pause
+  # when I turn the TV off by hand" switch, and (through fresco_load_device_defaults) the
+  # eight device settings that have a built-in default.
   # It does NOT touch: the master switch, the art method, the backlight-control switch, the
-  # custom launch command, the manual backlight slider, or the alert "sent" times.
+  # custom launch command, the manual backlight slider, the alert "sent" times, or the pause
+  # end time (a pause in progress stays).
   # ---------------------------------------------------------------------------
   fresco_load_defaults:
     alias: Fresco - load defaults
@@ -1819,12 +1878,113 @@ script:
           entity_id: input_number.fresco_health_silent_hours
         data:
           value: 6
+      # Pause art: a pause lasts 2 hours, and turning the TV off by hand starts one. The end
+      # time (fresco_paused_until) is deliberately not touched: a pause in progress stays.
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.fresco_pause_hours
+        data:
+          value: 2
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.fresco_pause_on_manual_off
       # Device settings (home screen app ids, Gallery package, wake / sleep commands ...).
       - action: script.fresco_load_device_defaults
       # The four alert "sent" times (input_number.fresco_health_*_sent) are deliberately NOT
       # reset here: a fresh helper already starts at 0 (= no alert open), and zeroing them on
       # an install with a problem still open would make the next sweep alert it again.
       # The recovery automation resets them when a problem clears.
+
+  # ---------------------------------------------------------------------------
+  # Pause art (the dashboard's "Pause art now" button). Sets the pause end time to now +
+  # "pause length", so Motion On does nothing until then. Then, only if art or the home
+  # screen is in front (binary_sensor.fresco_off_eligible: the same rule the off timer
+  # uses) and the TV is on, it sends the TV to sleep exactly as "Fresco - Off After Stay-On
+  # Time" does (ADB sleep command; the Remote's turn_off, a power toggle, only if ADB is
+  # unavailable). Another app in front (a film, a game, an input) is never touched: the TV
+  # stays on and only the pause is set. The logbook says which happened.
+  # Not gated on the master switch: it is a manual control, like the manual backlight
+  # slider, and with the master off nothing else would wake the TV anyway. No top-level
+  # `condition` is used, so every path ends in the logbook line.
+  # ---------------------------------------------------------------------------
+  fresco_pause_art:
+    alias: Fresco - pause art
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          until_ts: "{{ now().timestamp() + (states('input_number.fresco_pause_hours') | float(2)) * 3600 }}"
+          until_text: "{{ until_ts | timestamp_custom('%H:%M') }}"
+          sleep_tv: >-
+            {{ is_state('binary_sensor.fresco_off_eligible', 'on')
+               and states('media_player.your_tv_remote_player') not in ['off', 'unavailable', 'unknown'] }}
+      # The pause first: whatever happens to the TV below, motion is held back.
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_paused_until
+        data:
+          timestamp: "{{ until_ts }}"
+      - if:
+          - condition: template
+            value_template: "{{ sleep_tv }}"
+        then:
+          # Stamp before the sleep command, so the TV going off is not taken for a manual off.
+          - action: input_datetime.set_datetime
+            target:
+              entity_id: input_datetime.fresco_last_auto_off
+            data:
+              timestamp: "{{ now().timestamp() }}"
+          # ADB SLEEP (keycode 223) only ever sleeps; the Remote's turn_off is a POWER toggle.
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
+                sequence:
+                  - action: androidtv.adb_command
+                    target:
+                      entity_id: media_player.your_tv_adb_player
+                    data:
+                      command: "{{ states('input_text.fresco_sleep_command') | regex_replace('^(unknown|unavailable)$', '') | trim or 'input keyevent 223' }}"
+            default:
+              - action: media_player.turn_off
+                target:
+                  entity_id: media_player.your_tv_remote_player
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: script.fresco_pause_art
+              message: "Pause: art paused until {{ until_text }}, TV turned off"
+        else:
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: script.fresco_pause_art
+              message: >-
+                Pause: art paused until {{ until_text }}, TV {{ 'left on (an app is in front)' if states('media_player.your_tv_remote_player') not in ['off', 'unavailable', 'unknown'] else 'was already off' }}
+
+  # ---------------------------------------------------------------------------
+  # Resume art now: ends a pause at once ("Resume art now" button). An input_datetime cannot
+  # be emptied, so the end time is set to a minute ago, which reads as "not paused". It does
+  # not start art or touch the TV: motion does that next time. Manual control, so not gated
+  # on the master switch.
+  # ---------------------------------------------------------------------------
+  fresco_resume_art_now:
+    alias: Fresco - resume art now
+    mode: single
+    max_exceeded: silent
+    sequence:
+      - variables:
+          was_paused: "{{ state_attr('input_datetime.fresco_paused_until', 'timestamp') is number and state_attr('input_datetime.fresco_paused_until', 'timestamp') > now().timestamp() }}"
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_paused_until
+        data:
+          timestamp: "{{ now().timestamp() - 60 }}"
+      - action: logbook.log
+        data:
+          name: Fresco
+          entity_id: script.fresco_resume_art_now
+          message: "{{ 'Pause: ended by hand, motion works again' if was_paused else 'Pause: resume pressed, but no pause was running' }}"
 
   # ---------------------------------------------------------------------------
   # Sensor-health delivery: the ONE place an alert leaves HA. Used by the alert and
@@ -1963,6 +2123,13 @@ script:
     sequence:
       - condition: template
         value_template: "{{ states('media_player.your_tv_adb_player') not in ['unavailable', 'unknown'] }}"
+      # The package's own sleep: stamp it first so "Pause After Manual Off" does not take
+      # the TV going off for a manual off (and start a pause).
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_last_auto_off
+        data:
+          timestamp: "{{ now().timestamp() }}"
       - action: androidtv.adb_command
         target:
           entity_id: media_player.your_tv_adb_player
@@ -2032,6 +2199,8 @@ automation:
   #       input (fresco_takeover_*) says motion may take over; the input is read from the
   #       TV just before deciding. Off (default for apps) = left alone, with a logbook line.
   #    Home screen and art are never touched here (art is already the goal).
+  #    While art is paused (binary_sensor.fresco_art_paused) it does nothing at all except
+  #    write one line to the logbook; that is its first action.
   # -------------------------------------------------------------------------
   - id: fresco_motion_on
     alias: "Fresco - Motion On"
@@ -2072,6 +2241,27 @@ automation:
              and is_state('input_boolean.fresco_takeover_apps', 'on') %}
           {{ off or on_input or on_app }}
     actions:
+      # Art is paused (Pause art, or the TV was turned off by hand): do nothing, and say so.
+      # This is the FIRST action, not a condition, so there is a logbook line (a failed
+      # condition logs nothing). `stop` ends the whole run, which is what is wanted here.
+      # The other caller of start art, "Resume Gallery On Power-On", is a manual power-on
+      # (which also ends the pause), so it needs no gate; the dashboard and Debug buttons are
+      # deliberate presses and are never gated.
+      # Both gates read the end-time helper directly, not binary_sensor.fresco_art_paused:
+      # that sensor only re-renders once a minute, so for up to 59 s after the end time it
+      # would still say "paused", and this automation fires only on the off-to-on edge, so
+      # nothing would retry the motion that was dropped.
+      - if:
+          - condition: template
+            value_template: >-
+              {% set u = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}{{ u is number and u > now().timestamp() }}
+        then:
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: automation.fresco_motion_on
+              message: "Motion on: art is paused until {{ state_attr('input_datetime.fresco_paused_until', 'timestamp') | timestamp_custom('%H:%M') }}, so nothing was done"
+          - stop: art is paused
       - variables:
           tv_was_off: "{{ states('media_player.your_tv_remote_player') != 'on' }}"
       - if:
@@ -2159,6 +2349,21 @@ automation:
               - stop: left alone, takeover is off for this input
       # takeover: the TV was off a moment ago, or sits on an input motion may take over,
       # so whatever is in front is not being watched. start_art sends HOME first.
+      # The same pause gate again, right before art starts: a run lasts up to about 90 s (two
+      # wake waits, the settle wait, delays), and a pause started meanwhile (the Pause button,
+      # or the TV turned off by hand) must still stop it. Nothing wakes the TV or starts art
+      # between this gate and start_art.
+      - if:
+          - condition: template
+            value_template: >-
+              {% set u = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}{{ u is number and u > now().timestamp() }}
+        then:
+          - action: logbook.log
+            data:
+              name: Fresco
+              entity_id: automation.fresco_motion_on
+              message: "Motion on: art was paused while this ran (until {{ state_attr('input_datetime.fresco_paused_until', 'timestamp') | timestamp_custom('%H:%M') }}), so art was not started"
+          - stop: art was paused during the run
       - action: script.fresco_start_art
         data:
           takeover: true
@@ -2200,6 +2405,13 @@ automation:
         entity_id: binary_sensor.fresco_off_eligible
         state: "on"
     actions:
+      # Stamp the package's own sleep first, so "Pause After Manual Off" does not take the TV
+      # going off for a manual off.
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_last_auto_off
+        data:
+          timestamp: "{{ now().timestamp() }}"
       # ADB SLEEP (keycode 223) only ever sleeps. The Android TV Remote turn_off sends
       # a POWER toggle, which would turn the TV ON if HA's view of it were stale.
       - choose:
@@ -2447,9 +2659,11 @@ automation:
           entity_id: input_datetime.fresco_tv_last_shutdown
         data:
           timestamp: "{{ now().timestamp() }}"
-      # Art was showing: Gallery by its app_id, or the screensaver, which is known by the
-      # "backlight overridden" flag (art in front; it clears 20 s after art ends) because the
-      # app_id the Remote entity reports for the screensaver is not known.
+      # Art was showing: Gallery by its app_id, or the screensaver by its app_id (the Remote
+      # entity reports com.google.android.apps.tv.dreamx for the Google TV built-in screensaver,
+      # Backdrop: verified 2026-12-12, 151 reports in 10 days). The "backlight overridden" flag
+      # (art in front; it clears 20 s after art ends) is kept as a second way to recognise the
+      # Screensaver method, in case the TV ever reports a different id.
       - action: "input_boolean.turn_{{ 'on' if (trigger.from_state.attributes.get('app_id') in [states('input_text.fresco_gallery_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.mk.tv.gallery', states('input_text.fresco_screensaver_package') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.google.android.apps.tv.dreamx'] or (is_state('input_select.fresco_art_method', 'Screensaver') and is_state('input_boolean.fresco_backlight_overridden', 'on')) or (is_state('input_select.fresco_art_method', 'Custom app') and trigger.from_state.attributes.get('app_id') in states('input_text.fresco_art_app_ids').split(',') | map('trim') | reject('eq', '') | list)) else 'off' }}"
         target:
           entity_id: input_boolean.fresco_resume_pending
@@ -2550,6 +2764,113 @@ automation:
         value_template: "{{ state_attr('media_player.your_tv_remote_player', 'app_id') == (states('input_text.fresco_input_app_id') | regex_replace('^(unknown|unavailable)$', '') | trim or 'com.realtek.tv') }}"
     actions:
       - action: script.fresco_detect_input
+
+  # -------------------------------------------------------------------------
+  # 5c. The TV went off and the package did not do it (remote, the TV's own button, a voice
+  #     command ...): pause art for "pause length" hours, so the next motion does not wake
+  #     it again. Bookkeeping only (it never acts on the TV), so, like 4, it is not gated on
+  #     the master switch; the switch fresco_pause_on_manual_off turns it off.
+  #     - Trigger: the Remote player going to "off". NOT "unavailable": a network drop or a
+  #       deep standby must not start a pause. The from-state check also ignores the entity
+  #       re-reporting "off" while the TV stays off (seen 2026-12-01), and off from
+  #       unavailable / unknown (an HA restart).
+  #     - "Not manual" = the package stamped input_datetime.fresco_last_auto_off within the
+  #       last 45 s (the off timer, Pause art and the Debug sleep button all do, before
+  #       they send the sleep command; the TV goes off a few seconds later). An unset stamp,
+  #       or a helper without a timestamp, counts as "no recent stamp".
+  #     - Blip guard: it waits 15 s and only goes on if the TV is STILL off. A short off / on
+  #       blip (4 s seen 2026-12-02) or a quick power cycle by hand therefore never starts a
+  #       pause; without the wait the pause would start at once, and 5d (which needs the
+  #       shutdown to be more than 6 s old) could not end it. The end time is worked out
+  #       after the wait. The `condition` is at the top level of the actions, so it stops
+  #       the whole run.
+  #     - An existing, longer pause is never shortened.
+  #     The TV's own scheduled power-off looks like a manual off too (it is not the package).
+  # -------------------------------------------------------------------------
+  - id: fresco_pause_after_manual_off
+    alias: "Fresco - Pause After Manual Off"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: media_player.your_tv_remote_player
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.fresco_pause_on_manual_off
+        state: "on"
+      - condition: template
+        value_template: >
+          {{ trigger.from_state is not none
+             and trigger.from_state.state not in ['off', 'unavailable', 'unknown'] }}
+      - condition: template
+        value_template: >
+          {% set stamp = state_attr('input_datetime.fresco_last_auto_off', 'timestamp') %}
+          {{ not (stamp is number and now().timestamp() - stamp < 45) }}
+    actions:
+      - delay: "00:00:15"
+      - condition: state
+        entity_id: media_player.your_tv_remote_player
+        state: "off"
+      - variables:
+          until_ts: >-
+            {% set new = now().timestamp() + (states('input_number.fresco_pause_hours') | float(2)) * 3600 %}
+            {% set cur = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}
+            {{ [new, cur] | max if cur is number else new }}
+          until_text: "{{ until_ts | timestamp_custom('%H:%M') }}"
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_paused_until
+        data:
+          timestamp: "{{ until_ts }}"
+      - action: logbook.log
+        data:
+          name: Fresco
+          entity_id: automation.fresco_pause_after_manual_off
+          message: "Pause: TV turned off by hand, art paused until {{ until_text }}"
+
+  # -------------------------------------------------------------------------
+  # 5d. You switched the TV on by hand: the pause is over. The same real-power-on test as 5
+  #     (copy it when you change one), plus: not while the motion automation or start art is
+  #     running (the package's own wake is not manual). Only while a pause is on, so an
+  #     ordinary power-on writes nothing. Bookkeeping only, so not gated on the master switch.
+  # -------------------------------------------------------------------------
+  - id: fresco_end_pause_on_power_on
+    alias: "Fresco - End Pause On Power-On"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: media_player.your_tv_remote_player
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set u = state_attr('input_datetime.fresco_paused_until', 'timestamp') %}{{ u is number and u > now().timestamp() }}
+      - condition: template
+        value_template: >
+          {% set shut = state_attr('input_datetime.fresco_tv_last_shutdown', 'timestamp') %}
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state in ['off', 'unavailable']
+             and trigger.to_state.state not in ['off', 'unavailable', 'unknown']
+             and ((trigger.from_state.state == 'unavailable'
+                   and (now() - trigger.from_state.last_changed).total_seconds() > 120)
+                  or (trigger.from_state.state == 'off' and shut is number
+                      and now().timestamp() - shut > 6)) }}
+      - condition: template
+        value_template: >
+          {{ state_attr('automation.fresco_motion_on', 'current') | int(0) == 0
+             and is_state('script.fresco_start_art', 'off') }}
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.fresco_paused_until
+        data:
+          timestamp: "{{ now().timestamp() - 60 }}"
+      - action: logbook.log
+        data:
+          name: Fresco
+          entity_id: automation.fresco_end_pause_on_power_on
+          message: "Pause: the TV was switched on by hand, so the pause is over"
 
   # -------------------------------------------------------------------------
   # 6. Sensor health alert. Watches the motion/light sensor and tells you when it is offline,

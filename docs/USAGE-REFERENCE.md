@@ -21,6 +21,11 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `binary_sensor.fresco_health_ok` | on / off | On when the health status is `OK` |
 | `binary_sensor.fresco_auto_on_allowed_now` | on / off | Off while an enabled quiet window is running |
 | `binary_sensor.fresco_showing_art` | on / off | On when the Remote's `app_id` is in the art app ids. An empty list or a missing app id is never art. With Gallery, all of Gallery's screens count, not only the slideshow. |
+| `binary_sensor.fresco_art_paused` | on / off | On while `input_datetime.fresco_paused_until` is a time in the future; an unset, unknown, unavailable or past value is off. Re-checks every minute, so it can show "paused" up to a minute after the end time; it is for the dashboard (Motion On reads the helper directly). Attribute `until`: the end time as HH:MM while paused, else empty. |
+| `input_datetime.fresco_paused_until` | date and time | End of the current pause. A cleared pause holds a time in the past (an input_datetime cannot be emptied) |
+| `input_datetime.fresco_last_auto_off` | date and time | Internal: when the package last sent the TV to sleep (off timer, Pause art now, Debug Sleep TV). An off within 45 s of it is not "by hand" |
+| `input_number.fresco_pause_hours` | 0.5 to 12 | Length of a pause; Load defaults sets 2 |
+| `input_boolean.fresco_pause_on_manual_off` | on / off | A TV switched off by hand starts a pause; Load defaults sets on |
 | `binary_sensor.fresco_off_eligible` | on / off | Art showing, or the home screen in front. The off timer needs this. (Not on the dashboard.) |
 | `sensor.fresco_lux_smoothed` | lx, or `unavailable` | Running average of the raw lux; `unavailable` when the light sensor gives no number |
 | `sensor.fresco_backlight_level` | 0 to 100 | Target level (log curve, rounded to 5, plus the learned keyframe corrections, rounded to 1, when there are keyframes); the normal backlight when the smoothed lux is unavailable |
@@ -38,8 +43,8 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 
 | Automation (entity id) | Runs when | Needs |
 | --- | --- | --- |
-| `automation.fresco_motion_on` | Motion sensor changes to `on` (not from `unavailable` / `unknown`) | Master on; auto-on allowed; TV off, or on an input / app whose takeover switch is on |
-| `automation.fresco_off_after_stay_on_time` | Every minute | Master on; motion not `on` for at least the stay-on time; TV not off / unavailable / unknown; art or home screen in front |
+| `automation.fresco_motion_on` | Motion sensor changes to `on` (not from `unavailable` / `unknown`) | Master on; auto-on allowed; TV off, or on an input / app whose takeover switch is on. Then, as its first action and again right before art starts, art not paused (a paused run writes one logbook line and stops) |
+| `automation.fresco_off_after_stay_on_time` | Every minute | Master on; motion not `on` for at least the stay-on time; TV not off / unavailable / unknown; art or home screen in front. Stamps `fresco_last_auto_off` before it sleeps the TV |
 | `automation.fresco_apply_scheduled_backlight` | `sensor.fresco_backlight_level` changes (not to or from unavailable) | Master on; backlight control not disabled; TV `on`. Waits 10 s, then the script acts only while the slideshow or screensaver is in front. (The id keeps an older name.) |
 | `automation.fresco_restore_normal_backlight_after_art` | Foreground app changes, or TV turns `on`, and stays so for 20 s | Master on; "Backlight is at an art level" on; backlight control not disabled. The script then needs: art not starting, no motion-on or resume running, TV on, art not in front |
 | `automation.fresco_set_manual_backlight` | The "Backlight now" slider moves | Backlight control not disabled; the Read script not running. Not gated on the master switch. |
@@ -47,6 +52,8 @@ Lookup tables that back [USAGE.md](USAGE.md): the Debug tab button by button, wh
 | `automation.fresco_learning_switch` | Learning switch on / off, on for 2 h, HA start | Writes the status line; turns learning off after 2 h and at HA start |
 | `automation.fresco_remember_gallery_at_shutdown` | TV goes from on to off / unavailable | none (bookkeeping, runs with the master off) |
 | `automation.fresco_resume_gallery_on_power_on` | The Remote entity changes state | Master on; a real power-on (from off with the recorded shutdown more than 6 s old, or from unavailable for more than 2 minutes); resume on; resume pending; no motion-on or start in progress |
+| `automation.fresco_pause_after_manual_off` | The Remote entity changes to `off` (not to `unavailable`) | "Pause when I turn the TV off by hand" on; the TV was not `off` / `unavailable` / `unknown` before; no package sleep stamped in the last 45 s; then it waits 15 s and the TV must still be `off` (a short off / on blip starts no pause). Not gated on the master switch; never acts on the TV |
+| `automation.fresco_end_pause_on_power_on` | The Remote entity changes state | Art paused; the same real power-on as resume (from off with the recorded shutdown more than 6 s old, or from unavailable for more than 2 minutes); no motion-on or start in progress. Not gated on the master switch |
 | `automation.fresco_read_tv_input` | App id changes, and every minute | Only while the TV app is in front. Read-only. Not gated on the master switch. |
 | `automation.fresco_sensor_health_alert` | Light or motion unavailable 10 min; status turns Silent / Battery low / Battery critical; every 5 min | Alerts switch on |
 | `automation.fresco_sensor_health_recovery` | Status or battery changes; every 5 min | none |
@@ -85,6 +92,8 @@ Every button acts on the real TV unless noted. "Asks" means a confirmation dialo
 | Sensor health alert: Run | If a real problem is open and due, sends a real alert | yes |
 | Sensor health recovery: Run | If an alert has cleared, sends the "is back" message | yes |
 
+The Pause art controls are on the Control tab, not the Debug tab: `script.fresco_pause_art` and `script.fresco_resume_art_now` have their own tiles there, and the two pause automations have no Run or Force buttons. Their logbook lines do show in "What happened" on the Debug tab, and their traces are in Settings > Automations & Scenes > Traces.
+
 The "Live state" panel lists the TV, its `app_id`, the detected input, motion, light, flags and the sensor health, then every script ("On" = running) and every automation ("On" = enabled) with its last-triggered time. The logbook "What happened (last 3 hours)" and Settings > Automations & Scenes > Traces show what a press caused and why.
 
 ## Logbook messages
@@ -100,6 +109,12 @@ These are written under "Fresco" (the package's own entries) and show in the Deb
 | `Start art (custom app): no launch command is set` | Fill in the Custom art app launch command |
 | `Start art (custom app, resume style): the home screen is not in front` | A resume-style custom start only acts from the home screen |
 | `Start art (custom app): the launch command ran but the Remote entity did not report an art app id within 20 s` | Add the app's package to the art app ids, or fix the command |
+| `Motion on: art was paused while this ran (until ...), so art was not started` | A pause started while Motion On was waking the TV; the TV may have been woken |
+| `Motion on: art is paused until ..., so nothing was done` | Art is paused: press Resume art now on the Control tab, or wait for the end time |
+| `Pause: art paused until ..., TV turned off` / `TV left on (an app is in front)` / `TV was already off` | Pause art now ran. The TV is only turned off when art or the home screen was in front and it was on |
+| `Pause: TV turned off by hand, art paused until ...` | The TV went off and the package did not do it (no stamp in the last 45 s). Switch "Pause art when I turn the TV off by hand" off to stop this |
+| `Pause: ended by hand, motion works again` / `Pause: resume pressed, but no pause was running` | Resume art now |
+| `Pause: the TV was switched on by hand, so the pause is over` | End Pause On Power-On |
 | `Motion on: the TV did not wake after two attempts (45 s)` | Wake failed; see the power-mode notes in USAGE.md section 6 |
 | `Motion on: the TV is on ... so it was left alone` | The takeover switch for that input is off, or the TV was on home or art |
 | `Resume: the TV is on ..., not the home screen or Gallery, so art was not resumed` | Resume never acts over an app or an input |

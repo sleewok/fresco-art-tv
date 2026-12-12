@@ -94,6 +94,7 @@ env.filters["regex_match"] = lambda v, pat, ignorecase=False: __import__("re").m
 env.filters["log"] = lambda v, base=2.718281828459045: __import__("math").log(float(v), base)  # HA filter (natural log by default)
 env.filters["regex_replace"] = lambda v, find="", replace="", ignorecase=False: __import__("re").sub(find, replace, str(v), flags=__import__("re").I if ignorecase else 0)  # HA filter
 env.filters["bool"] = _ha_bool  # HA adds this filter; plain Jinja2 doesn't have it
+env.filters["timestamp_custom"] = lambda v, fmt="%d.%m.%Y %H:%M:%S", local=True: datetime.fromtimestamp(float(v), TZ if local else timezone.utc).strftime(fmt)  # HA filter
 
 
 def walk(o, path=""):
@@ -626,7 +627,8 @@ for stay, mins, motion, want in (("30", 20, "off", "False"), ("30", 31, "off", "
     s = {"binary_sensor.your_motion_sensor": State(motion, last_changed=now - timedelta(minutes=mins)), "input_number.fresco_stay_on": State(stay)}
     check(f"stay-on {stay}, motion {motion} for {mins} min", render(off_t, s, now), want)
 check("off reads input_number.fresco_stay_on", "input_number.fresco_stay_on" in off_t, True)
-check("off uses ADB SLEEP when ADB is up", render(off["actions"][0]["choose"][0]["sequence"][0]["data"]["command"], {}, now), "input keyevent 223")
+off_choose = next(x for x in off["actions"] if "choose" in x)
+check("off uses ADB SLEEP when ADB is up", render(off_choose["choose"][0]["sequence"][0]["data"]["command"], {}, now), "input keyevent 223")
 
 print("\n3j. Showing-art and off-eligible guards")
 ids = "com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui"
@@ -711,7 +713,8 @@ check("values set", got_vals, {
     "input_text.fresco_input_app_id": "com.realtek.tv", "input_text.fresco_input_source_command": "settings get global current_source",
     "input_text.fresco_wake_command": "input keyevent 224", "input_text.fresco_sleep_command": "input keyevent 223",
     "input_boolean.fresco_health_alerts_enabled": True, "input_number.fresco_health_battery_low": 20.0,
-    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0})
+    "input_number.fresco_health_battery_critical": 10.0, "input_number.fresco_health_silent_hours": 6.0,
+    "input_number.fresco_pause_hours": 2.0, "input_boolean.fresco_pause_on_manual_off": True})
 check("defaults script never touches the master switch", "fresco_automation_enabled" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 check("defaults script leaves the manual slider alone", "fresco_manual_backlight" in yaml.safe_dump(a["script"]["fresco_load_defaults"]), False)
 
@@ -908,9 +911,9 @@ check("no automation references a debug script or helper", "fresco_debug" in yam
 check("no non-debug script references a debug script or helper",
       [k for k, v in a["script"].items() if not k.startswith("fresco_debug_") and "fresco_debug" in yaml.safe_dump(v)], [])
 check("no template sensor reads a debug helper", "fresco_debug" in yaml.safe_dump(a["template"]), False)
-check("debug scripts touch only the two debug helpers (they only READ the device-setting helpers for wake, sleep and the Gallery launch)",
+check("debug scripts touch only the two debug helpers (they only READ the device-setting helpers for wake, sleep and the Gallery launch; the sleep one also stamps the package-sleep time)",
       sorted({e for v in DSCR.values() for e in re.findall(r"\b(?:input_\w+|automation)\.fresco_\w+", yaml.safe_dump(v))}
-             - {"input_text.fresco_wake_command", "input_text.fresco_sleep_command", "input_text.fresco_gallery_launch"}),
+             - {"input_text.fresco_wake_command", "input_text.fresco_sleep_command", "input_text.fresco_gallery_launch", "input_datetime.fresco_last_auto_off"}),
       ["input_number.fresco_debug_level", "input_text.fresco_debug_screen"])
 check("no debug script is referenced anywhere else in the package (comments aside)",
       [m for m in re.findall(r"script\.fresco_debug_\w+", re.sub(r"(?m)^\s*#.*$", "", ART_RAW))], [])
@@ -1325,7 +1328,7 @@ check("motion-on and off still gate on the master switch",
       all("input_boolean.fresco_automation_enabled" in yaml.safe_dump(auto(n_)) for n_ in ("Fresco - Motion On", "Fresco - Off After Stay-On Time")), True)
 
 # ---- dashboard
-ctl_now = views[0]["sections"][1]["cards"]
+ctl_now = next(sec for sec in views[0]["sections"] if any(c.get("heading") == "Right now" for c in sec["cards"]))["cards"]
 stat_cards = [c for sec in views[3]["sections"] for c in sec["cards"]]
 stat_ents = [e for c in stat_cards if c.get("type") == "entities" for e in c["entities"]]
 check("dashboard Control, Right now: Sensor health tile shows state and battery",
@@ -1407,7 +1410,9 @@ for resp, want_raw, want_ok in (("HDMI2\n", "HDMI2", "True"), ("AV", "AV", "True
     check(f"detect reply {resp!r}: parsed, stored only if a short plain word", (got_raw[:40], render(ok_t, st, now, raw=got_raw)), (want_raw[:40], want_ok))
 
 # Motion-on: the gate after reading the input
-mact = mon["actions"]
+check("motion-on: the pause gate is the first action (the rest of the run starts after it)",
+      ("fresco_paused_until" in mon["actions"][0].get("if", [{}])[0].get("value_template", ""), mon["actions"][1].get("variables", {}).keys() >= {"tv_was_off"}), (True, True))
+mact = mon["actions"][1:]
 check("motion-on: the TV-on branch reads the input first, then gates", [x.get("action") or ("if" if "if" in x else "?") for x in mact[1]["else"]], ["script.fresco_detect_input", "if"])
 leave = mact[1]["else"][1]
 leave_t = leave["if"][0]["value_template"]
@@ -1491,7 +1496,7 @@ check("scripts that can be started twice at once say what happens (max_exceeded 
       sorted(k for k, v in a["script"].items() if k.startswith("fresco_") and not k.startswith("fresco_debug") and v["mode"] in ("single",) and "max_exceeded" not in v and k != "fresco_load_defaults"), [])
 
 # dashboard
-ctl_sec = views[0]["sections"][3]["cards"]
+ctl_sec = next(sec for sec in views[0]["sections"] if any(c.get("heading") == "What motion may take over" for c in sec["cards"]))["cards"]
 tog_ents = [c["entity"] for c in ctl_sec if c.get("type") == "tile" and c.get("features")]
 check("dashboard Control: a toggle per input and for apps, in a section of its own",
       (tog_ents, ctl_sec[2]["entity"], ctl_sec[2]["state_content"]),
@@ -1778,7 +1783,7 @@ gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
 check("your own config and the build output are git-ignored", ("fresco_config.json" in gi.split(), "build/" in gi.split()), (True, True))
 check("scripts take the TV address as a parameter: every script that talks to a TV has a mandatory -TvIp or -Ip",
       sorted(f.name for f in (ROOT / "scripts").glob("*.ps1")
-             if f.name not in ("Common.ps1", "Apply-FrescoConfig.ps1", "send-wol.ps1", "Pair-Fresco.ps1")
+             if f.name not in ("Common.ps1", "Apply-FrescoConfig.ps1", "Deploy-Fresco.ps1", "send-wol.ps1", "Pair-Fresco.ps1")
              and not re.search(r"Mandatory\)\]\[string\]\$(TvIp|Ip)\b", f.read_text(encoding="utf-8"))), [])
 check("send-wol and pair scripts have no built-in address (send-wol: mandatory MAC; pair: mandatory pairing address)",
       (bool(re.search(r"Mandatory\)\]\[string\]\$Mac", (ROOT / "scripts" / "send-wol.ps1").read_text(encoding="utf-8"))),
@@ -2058,6 +2063,350 @@ check("curve sensor state counts the usable keyframes", render(cv["state"], {"in
 check("curve sensor: no keyframes and a missing text helper both give an empty points list",
       (curve_attr("", name="points")[0], ast.literal_eval(render(cv["attributes"]["points"], {}, at(12, 0)))), ([], []))
 check("curve sensor: grid does not depend on the keyframes", curve_attr("3000:60")[0][-1][0], 100000.0)
+
+# ---------------------------------------------------------------- 3w. Pause art
+print("\n3w. Pause art: helpers, paused sensor, pause / resume scripts, manual-off decision, end on power-on, motion-on gate, dashboard")
+P_UNTIL, P_LAST = "input_datetime.fresco_paused_until", "input_datetime.fresco_last_auto_off"
+P_HOURS, P_MANUAL = "input_number.fresco_pause_hours", "input_boolean.fresco_pause_on_manual_off"
+RP, ELIG, PAUSED = "media_player.your_tv_remote_player", "binary_sensor.fresco_off_eligible", "binary_sensor.fresco_art_paused"
+pnow = at(12, 0)
+NOWTS = pnow.timestamp()
+check("pause helpers: date + time datetimes, number 0.5 to 12 step 0.5, boolean; none has initial:",
+      ([(a["input_datetime"][k]["has_date"], a["input_datetime"][k]["has_time"]) for k in ("fresco_paused_until", "fresco_last_auto_off")],
+       (a["input_number"]["fresco_pause_hours"]["min"], a["input_number"]["fresco_pause_hours"]["max"], a["input_number"]["fresco_pause_hours"]["step"]),
+       "fresco_pause_on_manual_off" in a["input_boolean"],
+       [k for dom, k in (("input_datetime", "fresco_paused_until"), ("input_datetime", "fresco_last_auto_off"), ("input_number", "fresco_pause_hours"),
+                         ("input_boolean", "fresco_pause_on_manual_off")) if "initial" in a[dom][k]]),
+      ([(True, True), (True, True)], (0.5, 12, 0.5), True, []))
+
+
+def dt(ts_ago=None, ahead=None, state="2026-12-01 14:20:00"):
+    """An input_datetime state: ts_ago / ahead in seconds relative to pnow; neither = no timestamp attribute."""
+    if ts_ago is not None:
+        return State(state, {"timestamp": NOWTS - ts_ago})
+    if ahead is not None:
+        return State(state, {"timestamp": NOWTS + ahead})
+    return State(state)
+
+
+# --- binary_sensor.fresco_art_paused
+pause_ent = next(e for g in a["template"] for e in g.get("binary_sensor", []) if e["name"] == "Fresco art paused")
+check("paused sensor: unique id and slug", (pause_ent["unique_id"], slug(pause_ent["name"])), ("fresco_art_paused", "fresco_art_paused"))
+for label, st, want_state, want_until in (
+        ("future (+2 h)", dt(ahead=7200), "True", "14:00"),
+        ("future (+30 s)", dt(ahead=30), "True", "12:00"),
+        ("exactly now", dt(ahead=0), "False", ""),
+        ("past (-1 min)", dt(ts_ago=60), "False", ""),
+        ("long past", dt(ts_ago=86400 * 30), "False", ""),
+        ("helper unknown (no timestamp)", State("unknown"), "False", ""),
+        ("helper unavailable", State("unavailable"), "False", ""),
+        ("helper state empty", State(""), "False", ""),
+        ("helper missing", None, "False", ""),
+        ("timestamp attribute is text", State("x", {"timestamp": "soon"}), "False", ""),
+        ("timestamp attribute is None", State("x", {"timestamp": None}), "False", "")):
+    s_ = {P_UNTIL: st} if st is not None else {}
+    check(f"paused sensor, {label}", (render(pause_ent["state"], s_, pnow), render(pause_ent["attributes"]["until"], s_, pnow)), (want_state, want_until))
+check("paused sensor uses now() (re-renders every minute, so a pause runs out by itself)", "now()" in pause_ent["state"], True)
+
+# --- script.fresco_pause_art
+pa = a["script"]["fresco_pause_art"]
+check("pause script: alias, single mode, no top-level condition (every path logs)", (pa["alias"], pa["mode"], any("condition" in x for x in pa["sequence"])), ("Fresco - pause art", "single", False))
+
+
+def pause_vars(hours="2.0", **extra):
+    s_ = {P_HOURS: State(hours), ELIG: State("on"), RP: State("on"), **extra}
+    vs = pa["sequence"][0]["variables"]
+    ts = float(render(vs["until_ts"], s_, pnow))
+    return s_, ts, render(vs["until_text"], s_, pnow, until_ts=ts), render(vs["sleep_tv"], s_, pnow)
+
+
+for hours, want_h in (("2.0", 2), ("0.5", 0.5), ("12.0", 12), ("unknown", 2), ("unavailable", 2), ("", 2)):
+    _, ts, txt, _ = pause_vars(hours)
+    check(f"pause length {hours!r}: ends {want_h} h from now ({txt})", ts - NOWTS, want_h * 3600)
+check("pause script: end time text is HH:MM", pause_vars("2.0")[2], "14:00")
+for elig, tv, want in (("on", "on", "True"), ("on", "playing", "True"), ("off", "on", "False"), ("on", "off", "False"), ("on", "unavailable", "False"),
+                       ("on", "unknown", "False"), ("off", "off", "False")):
+    s_, _, _, sleep_tv = pause_vars(**{ELIG: State(elig), RP: State(tv)})
+    check(f"pause script sleeps the TV: off-eligible {elig}, TV {tv}", sleep_tv, want)
+pseq = pa["sequence"]
+check("pause script: the pause is set first, from the computed end time",
+      (pseq[1]["action"], pseq[1]["target"]["entity_id"], pseq[1]["data"]["timestamp"]), ("input_datetime.set_datetime", P_UNTIL, "{{ until_ts }}"))
+p_if = pseq[2]
+check("pause script: the TV is touched only inside the sleep_tv branch", ("if" in p_if, p_if["if"][0]["value_template"]), (True, "{{ sleep_tv }}"))
+then_acts = [x for x in p_if["then"]]
+check("pause script, sleep branch: stamp the package sleep BEFORE the sleep command, then log",
+      ([x.get("action") or ("choose" if "choose" in x else "?") for x in then_acts],
+       then_acts[0]["target"]["entity_id"], then_acts[0]["data"]["timestamp"]),
+      (["input_datetime.set_datetime", "choose", "logbook.log"], P_LAST, "{{ now().timestamp() }}"))
+ch = then_acts[1]
+check("pause script, sleep branch: ADB sleep command when ADB is up (built-in default key 223), the Remote's turn_off only as the fallback",
+      (ch["choose"][0]["sequence"][0]["action"], render(ch["choose"][0]["sequence"][0]["data"]["command"], {}, pnow),
+       render(ch["choose"][0]["conditions"][0]["value_template"], {ADBE: State("idle")}, pnow), render(ch["choose"][0]["conditions"][0]["value_template"], {ADBE: State("unavailable")}, pnow),
+       [x["action"] for x in ch["default"]]),
+      ("androidtv.adb_command", "input keyevent 223", "True", "False", ["media_player.turn_off"]))
+check("pause script: logbook lines for the three outcomes",
+      (render(then_acts[2]["data"]["message"], {}, pnow, until_text="14:00"),
+       render(p_if["else"][0]["data"]["message"], {RP: State("on")}, pnow, until_text="14:00"),
+       render(p_if["else"][0]["data"]["message"], {RP: State("off")}, pnow, until_text="14:00"),
+       render(p_if["else"][0]["data"]["message"], {RP: State("unavailable")}, pnow, until_text="14:00"),
+       then_acts[2]["data"]["name"]),
+      ("Pause: art paused until 14:00, TV turned off", "Pause: art paused until 14:00, TV left on (an app is in front)",
+       "Pause: art paused until 14:00, TV was already off", "Pause: art paused until 14:00, TV was already off", "Fresco"))
+
+# --- script.fresco_resume_art_now
+ra = a["script"]["fresco_resume_art_now"]
+r_set = next(x for x in ra["sequence"] if x.get("action") == "input_datetime.set_datetime")
+check("resume-now script: writes a time in the past to the end-time helper (an input_datetime cannot be emptied)",
+      (r_set["target"]["entity_id"], float(render(r_set["data"]["timestamp"], {}, pnow)) < NOWTS), (P_UNTIL, True))
+r_msg = next(x for x in ra["sequence"] if x.get("action") == "logbook.log")["data"]["message"]
+check("resume-now script: logs whether a pause was running",
+      [render(r_msg, {}, pnow, was_paused=w) for w in (True, False)], ["Pause: ended by hand, motion works again", "Pause: resume pressed, but no pause was running"])
+check("resume-now script: was_paused is read from the end-time helper, before the helper is changed",
+      (render(ra["sequence"][0]["variables"]["was_paused"], {P_UNTIL: dt(ahead=600)}, pnow), render(ra["sequence"][0]["variables"]["was_paused"], {P_UNTIL: dt(ts_ago=600)}, pnow),
+       render(ra["sequence"][0]["variables"]["was_paused"], {P_UNTIL: State("unknown")}, pnow), ra["sequence"][0] is not r_set),
+      ("True", "False", "False", True))
+# the cleared pause really reads as "not paused"
+cleared = State("x", {"timestamp": float(render(r_set["data"]["timestamp"], {}, pnow))})
+check("a cleared pause reads as not paused", render(pause_ent["state"], {P_UNTIL: cleared}, pnow), "False")
+check("pause scripts are not gated on the master switch (manual controls)",
+      [k for k in ("fresco_pause_art", "fresco_resume_art_now") if "fresco_automation_enabled" in yaml.safe_dump(a["script"][k])], [])
+
+# --- automation: Pause After Manual Off
+pm = auto("Fresco - Pause After Manual Off")
+check("manual-off trigger: the Remote player going to off, and ONLY off (a network drop to unavailable must not start a pause)",
+      (pm["triggers"][0]["entity_id"], pm["triggers"][0]["to"], pm["triggers"][0].get("from")), (RP, "off", None))
+check("manual-off: the switch is a condition, and the automation is not gated on the master switch (bookkeeping)",
+      (pm["conditions"][0]["entity_id"], pm["conditions"][0]["state"], "fresco_automation_enabled" in yaml.safe_dump(pm)), (P_MANUAL, "on", False))
+m_from = find_cond(pm["conditions"], "trigger.from_state")
+m_stamp = find_cond(pm["conditions"], "fresco_last_auto_off")
+
+
+def would_pause(frm, stamp_ago=None, stamp_state=None, switch="on"):
+    """True if every condition of the automation passes for a Remote player going frm -> off."""
+    trig = {"from_state": State(frm) if frm is not None else None, "to_state": State("off")}
+    s_ = {P_MANUAL: State(switch)}
+    if stamp_ago is not None:
+        s_[P_LAST] = dt(ts_ago=stamp_ago)
+    elif stamp_state is not None:
+        s_[P_LAST] = stamp_state
+    conds = [switch == "on", render(m_from, s_, pnow, trigger=trig) == "True", render(m_stamp, s_, pnow, trigger=trig) == "True"]
+    return all(conds)
+
+
+for label, kw, want in (
+        ("TV on -> off, no package sleep ever recorded (helper never stamped)", dict(frm="on"), True),
+        ("TV playing -> off", dict(frm="playing"), True),
+        ("package stamped its sleep 10 s ago", dict(frm="on", stamp_ago=10), False),
+        ("package stamped its sleep 3 s ago", dict(frm="on", stamp_ago=3), False),
+        ("package stamped its sleep 44 s ago", dict(frm="on", stamp_ago=44), False),
+        ("package stamped its sleep 46 s ago", dict(frm="on", stamp_ago=46), True),
+        ("package stamped its sleep 5 min ago", dict(frm="on", stamp_ago=300), True),
+        ("package stamped its sleep yesterday", dict(frm="on", stamp_ago=86400), True),
+        ("stamp helper unknown", dict(frm="on", stamp_state=State("unknown")), True),
+        ("stamp helper unavailable", dict(frm="on", stamp_state=State("unavailable")), True),
+        ("Remote entity re-reports off while already off", dict(frm="off"), False),
+        ("unavailable -> off (HA restart, TV back on the network, already off)", dict(frm="unavailable"), False),
+        ("unknown -> off", dict(frm="unknown"), False),
+        ("no from_state (entity just created)", dict(frm=None), False),
+        ("switch off", dict(frm="on", switch="off"), False)):
+    check(f"manual off: {label}", would_pause(**kw), want)
+mv = next(x for x in pm["actions"] if "variables" in x)["variables"]
+
+
+def manual_end(hours="2.0", existing=None):
+    s_ = {P_HOURS: State(hours)}
+    if existing is not None:
+        s_[P_UNTIL] = dt(ahead=existing)
+    ts = float(render(mv["until_ts"], s_, pnow))
+    return ts - NOWTS, render(mv["until_text"], s_, pnow, until_ts=ts)
+
+
+check("manual-off pause: now + pause length, text HH:MM", manual_end(), (7200.0, "14:00"))
+check("manual-off pause: unset length falls back to 2 h", manual_end("unknown")[0], 7200.0)
+check("manual-off pause: a pause that ended already is replaced", manual_end(existing=-600)[0], 7200.0)
+check("manual-off pause: a longer pause already running is not shortened", manual_end("2.0", existing=3 * 3600)[0], 3 * 3600)
+check("manual-off pause: a shorter one running is extended", manual_end("2.0", existing=600)[0], 7200.0)
+check("manual-off pause: the helper without a timestamp is ignored", float(render(mv["until_ts"], {P_HOURS: State("1.0"), P_UNTIL: State("unknown")}, pnow)) - NOWTS, 3600.0)
+# blip guard: wait 15 s, then re-check the TV is still off, then work out the end time
+m_acts = pm["actions"]
+i_delay = next(i for i, x in enumerate(m_acts) if "delay" in x)
+i_cond = next(i for i, x in enumerate(m_acts) if x.get("condition") == "state")
+i_vars = next(i for i, x in enumerate(m_acts) if "variables" in x)
+i_set = next(i for i, x in enumerate(m_acts) if x.get("action") == "input_datetime.set_datetime")
+check("manual-off: 15 s delay, then a top-level state re-check (TV still off), then the end time is computed, then it is written",
+      (m_acts[i_delay]["delay"], m_acts[i_cond]["entity_id"], m_acts[i_cond]["state"], i_delay < i_cond < i_vars < i_set, i_delay == 0), ("00:00:15", RP, "off", True, True))
+for label, tv_after, want in (("TV still off after 15 s (a real switch-off)", "off", True), ("TV back on after a 4 s blip", "on", False),
+                              ("TV back on after 10 s", "playing", False), ("TV dropped off the network meanwhile", "unavailable", False), ("TV unknown", "unknown", False)):
+    check(f"manual-off blip guard: {label}", State(tv_after).state == m_acts[i_cond]["state"], want)
+check("manual-off: the end time is computed after the delay (now + 15 s + pause length)",
+      float(render(mv["until_ts"], {P_HOURS: State("2.0")}, pnow + timedelta(seconds=15))) - NOWTS, 7215.0)
+m_log = next(x for x in pm["actions"] if x.get("action") == "logbook.log")["data"]["message"]
+check("manual-off log line", render(m_log, {}, pnow, until_text="14:00"), "Pause: TV turned off by hand, art paused until 14:00")
+check("manual-off automation only writes the end time and a log line; it never acts on the TV",
+      sorted(x["action"] for x in pm["actions"] if "action" in x), ["input_datetime.set_datetime", "logbook.log"])
+
+# --- every way the package puts the TV to sleep stamps first
+def walk_actions(o):
+    if isinstance(o, dict):
+        if "action" in o:
+            yield o
+        for v in o.values():
+            yield from walk_actions(v)
+    elif isinstance(o, list):
+        for v in o:
+            yield from walk_actions(v)
+
+
+SLEEP_KEYS = re.compile(r"keyevent\s+(223|26|KEYCODE_SLEEP|KEYCODE_POWER|SLEEP|POWER)\b", re.I)
+
+
+def is_sleep(x):
+    """Anything that can put the TV to sleep or toggle its power."""
+    act, data = x.get("action", ""), x.get("data") or {}
+    cmd = str(data.get("command", ""))
+    return (act in ("media_player.turn_off", "media_player.toggle", "remote.turn_off", "remote.toggle", "homeassistant.turn_off", "homeassistant.toggle")
+            or (act == "remote.send_command" and re.search(r"\b(POWER|SLEEP)\b", cmd, re.I) is not None)
+            or (act == "androidtv.adb_command" and (SLEEP_KEYS.search(cmd) is not None or "fresco_sleep_command" in cmd or "223" in cmd))
+            or (act == "androidtv.turn_off"))
+
+
+def is_stamp(x):
+    return x.get("action") == "input_datetime.set_datetime" and x.get("target", {}).get("entity_id") == P_LAST
+
+
+def child_seqs(step):
+    out = []
+    for k in ("then", "else", "default", "sequence"):
+        if isinstance(step.get(k), list):
+            out.append(step[k])
+    for c in step.get("choose", []) or []:
+        out.append(c.get("sequence", []))
+    if isinstance(step.get("repeat"), dict):
+        out.append(step["repeat"].get("sequence", []))
+    if isinstance(step.get("parallel"), list):
+        out.append(step["parallel"])
+    return out
+
+
+def unstamped_sleeps(seq, stamped=False):
+    """Sleep steps with no stamp EARLIER IN THE SAME SEQUENCE (or an enclosing one, before the branch). A stamp in a sibling branch does not count."""
+    bad = []
+    for step in seq:
+        if not isinstance(step, dict):
+            continue
+        if is_stamp(step):
+            stamped = True
+        elif is_sleep(step) and not stamped:
+            bad.append(step.get("action"))
+        for cs in child_seqs(step):
+            bad += unstamped_sleeps(cs, stamped)
+    return bad
+
+
+S_STAMP = {"action": "input_datetime.set_datetime", "target": {"entity_id": P_LAST}, "data": {"timestamp": "{{ now().timestamp() }}"}}
+S_ADB = {"action": "androidtv.adb_command", "data": {"command": "input keyevent 223"}}
+check("sleep scanner self-test: unstamped sleep, hard-coded 223 / 26, remote POWER, turn_off, toggle are all caught; stamped-first and stamp-before-branch pass; a stamp in a sibling branch does not count",
+      ([len(unstamped_sleeps([x])) for x in (S_ADB, {"action": "androidtv.adb_command", "data": {"command": "input keyevent 26"}},
+                                              {"action": "androidtv.adb_command", "data": {"command": "input keyevent KEYCODE_POWER"}},
+                                              {"action": "remote.send_command", "data": {"command": "POWER"}}, {"action": "media_player.turn_off"}, {"action": "media_player.toggle"},
+                                              {"action": "androidtv.adb_command", "data": {"command": "{{ states('input_text.fresco_sleep_command') }}"}})],
+       len(unstamped_sleeps([S_STAMP, S_ADB])), len(unstamped_sleeps([S_STAMP, {"choose": [{"sequence": [S_ADB]}], "default": [{"action": "media_player.turn_off"}]}])),
+       len(unstamped_sleeps([{"if": [], "then": [S_STAMP], "else": [S_ADB]}])), len(unstamped_sleeps([{"if": [], "then": [S_STAMP, S_ADB]}, S_ADB])),
+       [len(unstamped_sleeps([{"action": "remote.send_command", "data": {"command": c}}])) for c in ("HOME", "BACK", "DPAD_CENTER")],
+       [len(unstamped_sleeps([{"action": "androidtv.adb_command", "data": {"command": c}}])) for c in ("input keyevent 224", "input keyevent 3", "input keyevent 23; sleep 1")]),
+      ([1] * 7, 0, 0, 1, 1, [0, 0, 0], [0, 0, 0]))
+unstamped, sleepers = [], []
+for kind, items in (("automation", {x["alias"]: x for x in a["automation"]}), ("script", a["script"])):
+    for nm, it in items.items():
+        seq = it.get("actions", it.get("sequence"))
+        if any(is_sleep(x) for x in walk_actions(seq)):
+            sleepers.append(f"{kind}:{nm}")
+        if unstamped_sleeps(seq):
+            unstamped.append(f"{kind}:{nm}")
+check("every sleep / turn-off in the package is stamped first (so none starts a manual-off pause)", unstamped, [])
+check("the TV-sleeping paths are exactly the off timer, Pause art and the Debug sleep button",
+      sorted(sleepers), ["automation:Fresco - Off After Stay-On Time", "script:fresco_debug_sleep", "script:fresco_pause_art"])
+off_acts = auto("Fresco - Off After Stay-On Time")["actions"]
+check("off timer: the stamp is its first action", (off_acts[0]["action"], off_acts[0]["target"]["entity_id"]), ("input_datetime.set_datetime", P_LAST))
+
+# --- automation: End Pause On Power-On
+pe = auto("Fresco - End Pause On Power-On")
+e_cond = find_cond(pe["conditions"], "trigger.from_state.state in")
+norm = lambda s: " ".join(s.split())
+check("end-pause uses the SAME real power-on test as resume Gallery (text identical)", norm(e_cond), norm(find_cond(res["conditions"], "trigger.from_state.state in")))
+check("end-pause runs only while a pause is on, is not gated on the master switch, and skips the package's own wake",
+      ("fresco_paused_until" in pe["conditions"][0]["value_template"] and PAUSED not in pe["conditions"][0]["value_template"], "now().timestamp()" in pe["conditions"][0]["value_template"], "fresco_automation_enabled" in yaml.safe_dump(pe),
+       "automation.fresco_motion_on" in pe["conditions"][2]["value_template"] and "script.fresco_start_art" in pe["conditions"][2]["value_template"]),
+      (True, True, False, True))
+e_busy = pe["conditions"][2]["value_template"]
+for label, mon_cur, art_state, want in (("idle", 0, "off", "True"), ("motion-on running", 1, "off", "False"), ("start art running", 0, "on", "False")):
+    s_ = {"automation.fresco_motion_on": State("on", {"current": mon_cur}), "script.fresco_start_art": State(art_state)}
+    check(f"end-pause skipped for the package's own wake: {label}", render(e_busy, s_, pnow), want)
+for frm, ago, to, shut_ago, want in (
+        ("off", 600, "on", 600, "True"), ("off", 600, "on", 3, "False"), ("off", 600, "on", 8, "True"), ("off", 600, "on", None, "False"),
+        ("unavailable", 3600, "idle", None, "True"), ("unavailable", 30, "on", 3600, "False"), ("on", 600, "playing", 600, "False"), ("off", 600, "unavailable", 600, "False")):
+    trig = {"from_state": State(frm, last_changed=pnow - timedelta(seconds=ago)), "to_state": State(to)}
+    s_ = {"input_datetime.fresco_tv_last_shutdown": State("x", {"timestamp": (pnow - timedelta(seconds=shut_ago)).timestamp()} if shut_ago is not None else {})}
+    check(f"end-pause on {frm} ({ago}s) -> {to}, shutdown {shut_ago}s ago", render(e_cond, s_, pnow, trigger=trig), want)
+e_set = next(x for x in pe["actions"] if x.get("action") == "input_datetime.set_datetime")
+check("end-pause writes a past time to the end-time helper and a log line",
+      (e_set["target"]["entity_id"], float(render(e_set["data"]["timestamp"], {}, pnow)) < NOWTS, [x["action"] for x in pe["actions"]]),
+      (P_UNTIL, True, ["input_datetime.set_datetime", "logbook.log"]))
+check("resume Gallery is unchanged by the pause (still no pause entity in it)", "pause" in yaml.safe_dump(res).lower(), False)
+
+# --- motion-on: the first action
+mfirst = mon["actions"][0]
+gate_t = mfirst["if"][0]["value_template"]
+check("motion-on first action: an `if` on a template that reads the end-time helper (not the once-a-minute sensor), logs then stops the whole run",
+      (mfirst["if"][0]["condition"], "fresco_paused_until" in gate_t, PAUSED in gate_t, [x.get("action", "stop" if "stop" in x else "?") for x in mfirst["then"]], "else" in mfirst),
+      ("template", True, False, ["logbook.log", "stop"], False))
+check("motion-on pause log line: end time HH:MM comes from the helper, not the sensor attribute",
+      (render(mfirst["then"][0]["data"]["message"], {P_UNTIL: dt(ahead=8400)}, pnow), "binary_sensor" in mfirst["then"][0]["data"]["message"]), ("Motion on: art is paused until 14:20, so nothing was done", False))
+# The gate must follow the helper at once. The sensor lags up to a minute: simulate the helper ended 30 s ago while the sensor still says on.
+stale = {PAUSED: State("on", {"until": "14:20"})}
+for label, st, want in (("future", dt(ahead=600), "True"), ("ended 30 s ago while the sensor still says on", dt(ts_ago=30), "False"), ("exactly now", dt(ahead=0), "False"),
+                        ("unknown", State("unknown"), "False"), ("unavailable", State("unavailable"), "False"), ("no timestamp", State(""), "False"), ("cleared", cleared, "False")):
+    check(f"motion-on gate, helper {label}", render(gate_t, {**stale, P_UNTIL: st}, pnow), want)
+# the second gate, right before start art
+mlast = mon["actions"]
+i_start = next(i for i, x in enumerate(mlast) if x.get("action") == "script.fresco_start_art")
+gate2 = mlast[i_start - 1]
+check("motion-on: the same pause gate again immediately before start art (a run lasts up to ~90 s; a pause started meanwhile must stop it)",
+      ("if" in gate2, gate2["if"][0]["value_template"] == gate_t, [x.get("action", "stop" if "stop" in x else "?") for x in gate2["then"]], "else" in gate2),
+      (True, True, ["logbook.log", "stop"], False))
+check("motion-on second gate log line names the end time from the helper",
+      render(gate2["then"][0]["data"]["message"], {P_UNTIL: dt(ahead=8400)}, pnow), "Motion on: art was paused while this ran (until 14:20), so art was not started")
+check("motion-on: no wake, key press or start action between the second gate and start art (they are adjacent)", [x for x in mlast[i_start - 1:i_start + 1] if "action" in x and x is not mlast[i_start]], [])
+check("motion-on: gate twice only: before the wake and before start art; the wake actions sit between them",
+      ([i for i, x in enumerate(mlast) if "if" in x and "fresco_paused_until" in x["if"][0].get("value_template", "")],
+       [i for i, x in enumerate(mlast) if "if" in x and "tv_was_off" in str(x["if"])]),
+      ([0, i_start - 1], [2]))
+check("motion-on: the gate is an action, not a condition (a failed condition would log nothing)", [c for c in mon["conditions"] if PAUSED in yaml.safe_dump(c) or "fresco_paused_until" in yaml.safe_dump(c)], [])
+callers = sorted([f"automation:{x['alias']}" for x in a["automation"] if any(y.get("action") == "script.fresco_start_art" for y in walk_actions(x["actions"]))]
+                 + [f"script:{k}" for k, v in a["script"].items() if any(y.get("action") == "script.fresco_start_art" for y in walk_actions(v["sequence"]))])
+check("only two things start art by themselves: Motion On (gated) and Resume Gallery (a manual power-on that ends the pause)",
+      callers, ["automation:Fresco - Motion On", "automation:Fresco - Resume Gallery On Power-On"])
+check("nothing else wakes the TV: the wake command and media_player.turn_on appear only in Motion On and the Debug wake script",
+      sorted({f"automation:{x['alias']}" for x in a["automation"] if any(("fresco_wake_command" in str(y.get("data")) or y["action"] == "media_player.turn_on") for y in walk_actions(x["actions"]))}
+             | {f"script:{k}" for k, v in a["script"].items() if any(("fresco_wake_command" in str(y.get("data")) or y["action"] == "media_player.turn_on") for y in walk_actions(v["sequence"]))}),
+      ["automation:Fresco - Motion On", "script:fresco_debug_wake"])
+
+# --- defaults, ids, the stale comment, dashboard
+dflt = yaml.safe_dump(a["script"]["fresco_load_defaults"])
+check("defaults script leaves the pause end time and the package-sleep stamp alone", ("fresco_paused_until" in dflt, "fresco_last_auto_off" in dflt, "fresco_automation_enabled" in dflt), (False, False, False))
+ids_ = [x["id"] for x in a["automation"]]
+check("automation ids are unique and the two new ones exist", (len(ids_) == len(set(ids_)), "fresco_pause_after_manual_off" in ids_, "fresco_end_pause_on_power_on" in ids_), (True, True, True))
+uids_ = [e["unique_id"] for g in a["template"] for kind in ("sensor", "binary_sensor") for e in g.get(kind, []) if "unique_id" in e]
+check("template unique ids are unique", len(uids_) == len(set(uids_)), True)
+check("the Remember-Gallery comment names the screensaver app_id the Remote really reports (dreamx, verified 2026-12-12), not 'not known'",
+      "Backdrop" in ART_RAW and "2026-12-12" in ART_RAW and "is not known" not in ART_RAW, True)
+ctl, sta = {e for e in dash_entities(views[0])}, {e for e in dash_entities(views[3])}
+check("Control tab: the Pause art group (paused state, both buttons, length, manual-off switch)",
+      sorted({PAUSED, "script.fresco_pause_art", "script.fresco_resume_art_now", P_HOURS, P_MANUAL} - ctl), [])
+check("Control tab: the two buttons run their scripts", sorted(t["perform_action"] for c_, t in taps(views[0]) if "pause" in t["perform_action"] or "resume_art" in t["perform_action"]),
+      ["script.fresco_pause_art", "script.fresco_resume_art_now"])
+check("Status tab shows the paused state", PAUSED in sta, True)
+check("Pause art helpers are in the dashboard's known entities (3n checks they all exist)", sorted({PAUSED, "script.fresco_pause_art", "script.fresco_resume_art_now", P_HOURS, P_MANUAL} - known), [])
 
 print("\n" + ("ALL CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}"))
 sys.exit(1 if failures else 0)

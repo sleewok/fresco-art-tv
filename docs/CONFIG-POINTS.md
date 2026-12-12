@@ -52,7 +52,7 @@ Status tab, group "Device settings". All are `input_text` helpers with no `initi
 
 ## 5. Settings loaded by `script.fresco_load_defaults`
 
-Run once after installing (the Control tab shows a hint until you do); running it again overwrites your edits. It never switches the master switch on and does not touch the backlight-control switch, the art method, the custom launch command, the manual backlight slider or the four alert "sent" records (`input_number.fresco_health_*_sent`: resetting them could re-alert a problem that is still open; the recovery automation resets them when the problem clears). Edited on the dashboard afterwards.
+Run once after installing (the Control tab shows a hint until you do); running it again overwrites your edits. It never switches the master switch on and does not touch the backlight-control switch, the art method, the custom launch command, the manual backlight slider, the pause end time (`input_datetime.fresco_paused_until`; a pause in progress stays), the package-sleep stamp (`input_datetime.fresco_last_auto_off`) or the four alert "sent" records (`input_number.fresco_health_*_sent`: resetting them could re-alert a problem that is still open; the recovery automation resets them when the problem clears). Edited on the dashboard afterwards.
 
 | Setting | Default |
 | --- | --- |
@@ -65,12 +65,29 @@ Run once after installing (the Control tab shows a hint until you do); running i
 | Resume Gallery switch | on |
 | Takeover switches (motion may take over a TV already on that input) | HDMI 1, 2, 3: off; AV / Live TV: on; an app: off |
 | Sensor alerts | on; battery low 20 %, critical 10 %, silent after 6 h |
+| `input_number.fresco_pause_hours` (length of a pause, 0.5 to 12) | 2 |
+| `input_boolean.fresco_pause_on_manual_off` (a TV switched off by hand starts a pause) | on |
 | Art app ids (`input_text.fresco_art_app_ids`) | `com.mk.tv.gallery,com.google.android.apps.tv.dreamx,com.android.systemui` |
 | The eight device settings with a default (section 2) | the defaults listed there |
 
 The master switch `input_boolean.fresco_automation_enabled` starts off and is switched on by you.
 
 **Before you press Load defaults on a fresh install** the numeric helpers hold their minimums: stay-on 1 minute and lux low / lux high both 1, which turns the backlight curve into a step. Press it once. The dashboard Control tab shows a "First run" hint (lux low and lux high both still at 1) until you have; edits to lux low or high make it disappear.
+
+## 5b. Pause art (helpers, no entity ids to replace)
+
+Nothing here needs editing to install. On an existing install the new helpers start at pause length 0.5 h and the manual-off pause switch OFF until `fresco_load_defaults` is run (2 h, on) or you set them by hand. New helpers (`input_boolean`, `input_number`, `input_datetime`) need a helper reload or an HA restart the first time (SETUP.md sections 6 and 11).
+
+| Entity | Meaning | Default |
+| --- | --- | --- |
+| `input_number.fresco_pause_hours` | How long a pause lasts: "Pause art now" and a pause after a hand switch-off set the end time to now + this | 2 (set by `fresco_load_defaults`) |
+| `input_boolean.fresco_pause_on_manual_off` | A TV that goes off without the package sending it to sleep starts a pause | on (set by `fresco_load_defaults`) |
+| `input_datetime.fresco_paused_until` | End of the current pause (date and time). A time in the past, or never set, means not paused | never set |
+| `input_datetime.fresco_last_auto_off` | Internal: stamped by the off timer, Pause art now and the Debug Sleep TV button just before they sleep the TV; an off within 45 s of it is not "by hand" | never set |
+| `binary_sensor.fresco_art_paused` | On while the end time is in the future (template sensor, re-checks every minute) | |
+| `script.fresco_pause_art` / `script.fresco_resume_art_now` | The two buttons on the Control tab | |
+
+If you change which TV-off paths the package has (a new script that sleeps the TV), stamp `input_datetime.fresco_last_auto_off` first, or its off starts a pause.
 
 ## 6. Scripts (PC side, PowerShell, TV address always a parameter)
 
@@ -79,6 +96,7 @@ The master switch `input_boolean.fresco_automation_enabled` starts off and is sw
 | `Get-FrescoInfo.ps1`, `Find-GalleryPackage.ps1`, `Test-FrescoBrightness.ps1`, `Test-BacklightSupport.ps1` | `-TvIp <TV_IP>` (required), `-Port` (default 5555) |
 | `Pair-Fresco.ps1` | `-PairAddress <TV_IP>:<pairing-port>`, `-Code <6 digits>` (both required) |
 | `Apply-FrescoConfig.ps1` | `-ConfigPath` (default `fresco_config.json`), `-OutDir` (default `build`) |
+| `Deploy-Fresco.ps1` | `-ConfigPath` (default `fresco_config.json`), `-HaConfigDir` (default: `ha_config_dir` in that file), `-HaUrl` (default: `ha_url` there), `-NoReload`. Runs `Apply-FrescoConfig.ps1`, copies the package into `<config>\packages\`, then checks and reloads through the HA API (token in `FRESCO_HA_TOKEN`). Talks to HA, not to the TV |
 | `measure-wake.ps1`, `send-wol.ps1`, `standby-probe.ps1` | research tools: `-Ip` / `-Mac` / `-Bcast` / `-Out` are required where they apply; no built-in addresses |
 
 `scripts/Common.ps1` looks for `adb.exe` in `tools/platform-tools/` (git-ignored; download Google's platform-tools and extract there) and checks its Google signature.
