@@ -903,6 +903,12 @@ check("show-screen: blank reply", shown("  \n \r\n"), "12:00:00 (no answer from 
 check("show-screen: normal reply is trimmed and kept", shown(R("com.mk.tv.gallery/.ui.ImagePlayActivity")),
       "12:00:00 " + R("com.mk.tv.gallery/.ui.ImagePlayActivity").strip())
 check("show-screen: multi-line reply on one line", shown("a\nb\r\nc"), "12:00:00 a b c")
+check("show-screen: dumpsys's 'Broken pipe' noise after the answer is not shown",
+      shown("topResumedActivity=ActivityRecord{b4f0f92 u0 com.google.android.apps.tv.launcherx/.home.HomeActivity t562}\n"
+            "Failed to write while dumping service activity: Broken pipe"),
+      "12:00:00 topResumedActivity=ActivityRecord{b4f0f92 u0 com.google.android.apps.tv.launcherx/.home.HomeActivity t562}")
+check("show-screen: only the noise is a missing answer", shown("Failed to write while dumping service activity: Broken pipe"),
+      "12:00:00 (no answer from the TV)")
 check("show-screen: a 1000 character reply is cut to 255", len(shown("x" * 1000)), 255)
 check("show-screen: never longer than the helper's maximum", len(shown("ab\r\n" * 200)) <= a["input_text"]["fresco_debug_screen"]["max"], True)
 check("show-screen: a short reply is not padded", len(shown("abc")), len("12:00:00 abc"))
